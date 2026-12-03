@@ -28,7 +28,7 @@ jobs:
           git checkout -q FETCH_HEAD
           git config --unset-all http.https://github.com/.extraheader
           git log -1 --format='%h %s'
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version: stable
           check-latest: true
@@ -85,7 +85,7 @@ jobs:
           git fetch -q --depth=1 origin "$REF"
           git checkout -q FETCH_HEAD
           git config --unset-all http.https://github.com/.extraheader
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version: stable
           check-latest: true
