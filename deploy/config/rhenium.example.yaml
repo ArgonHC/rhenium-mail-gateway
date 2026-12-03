@@ -1,0 +1,83 @@
+# Rhenium Mail Gateway - bootstrap configuration
+#
+# /etc/rhenium/rhenium.yaml is owned by root and readable by the rhenium
+# group (0640). The service cannot write it, so nothing done in the web UI can
+# widen the boundaries set here. Relay clients, upstreams, routes, limits and
+# alerts are managed in the web UI and stored in the database.
+#
+# Apply changes with: sudo systemctl restart rhenium
+# Check a file first:  sudo rhenium config validate
+
+instance:
+  name: relay-01                         # shown in the UI header and in alerts
+  hostname: relay-01.corp.example.com    # FQDN: EHLO name, Received header, Message-ID domain
+  environment: production                # production, staging, test or empty
+
+paths:
+  data_dir: /var/lib/rhenium             # database and mail queue
+  log_dir: /var/log/rhenium              # JSON log file (journald always receives the log)
+  master_key: /etc/rhenium/master.key    # 256-bit key that encrypts stored secrets
+
+smtp:
+  # Listeners. tls: starttls offers STARTTLS (ports 25 and 587);
+  # tls: implicit starts TLS immediately (port 465). Bind port 25 to an
+  # internal interface only - Rhenium is an outbound relay, not an MX.
+  listeners:
+    - { name: submission, address: "0.0.0.0:587", tls: starttls }
+    - { name: smtps,      address: "0.0.0.0:465", tls: implicit }
+  # - { name: relay,      address: "10.0.0.10:25", tls: starttls }
+
+  # Connections from other source addresses are closed before the greeting.
+  permitted_networks:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - fc00::/7
+
+  # Plaintext SMTP for legacy appliances on isolated networks. Even when true,
+  # a relay client must also be switched to "plaintext allowed" in the web UI,
+  # and plaintext is only accepted from that client's own networks.
+  allow_plaintext_exceptions: false
+
+  max_connections: 512
+  max_connections_per_ip: 32
+  max_message_bytes: 52428800            # hard upper bound; per-client limits are set in the UI
+
+  # managed: certificate uploaded in the web UI, issued by ACME, or a
+  # generated self-signed certificate. file: use the two files below.
+  certificate: managed
+  # cert_file: /etc/rhenium/tls/relay.crt
+  # key_file: /etc/rhenium/tls/relay.key
+
+http:
+  address: "0.0.0.0:8443"                # web UI, REST API, /metrics, /healthz
+  certificate: managed
+  # cert_file: /etc/rhenium/tls/ui.crt
+  # key_file: /etc/rhenium/tls/ui.key
+  trusted_proxies: []                    # reverse proxies allowed to set X-Forwarded-For
+  # public_url: https://relay-01.corp.example.com:8443   # used in alert links
+
+acme:
+  enabled: false                         # HTTP-01 on port 80; needs a name the CA can reach
+  directory_url: https://acme-v02.api.letsencrypt.org/directory   # or your internal ACME CA
+  email: pki@example.com
+  domains: [relay-01.corp.example.com]
+  http_address: "0.0.0.0:80"
+  # ca_bundle: /etc/rhenium/tls/internal-ca.pem   # trust anchor of an internal ACME CA
+
+logging:
+  level: info                            # debug, info, warn, error
+  format: json                           # json or text (stdout / journald)
+  file:
+    enabled: true
+    max_size_mb: 100
+    max_files: 5
+
+update_check:
+  enabled: true                          # false for air-gapped networks: no outbound request is made
+  interval: 24h
+  repository: ArgonHC/rhenium-mail-gateway
+  include_prereleases: false
+
+security:
+  argon2_concurrency: 4                  # simultaneous password hashes (64 MiB each)

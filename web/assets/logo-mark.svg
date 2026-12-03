@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="title desc">
+  <title id="title">Rhenium Mail Gateway</title>
+  <desc id="desc">Rhenium mark: a hexagonal perimeter with converging inbound paths, a sealed hub and a single egress path.</desc>
+  <rect width="64" height="64" rx="14" fill="#131A22"/>
+  <g fill="none" stroke="#A7B6C5" stroke-width="4.42" stroke-linejoin="miter" stroke-miterlimit="4"><polyline points="49.92,26.25 49.92,20.5 30,9 10.08,20.5 10.08,43.5 30,55 49.92,43.5 49.92,37.75"/><path d="M10.08,20.5 L23.18,28.06 M10.08,43.5 L23.18,35.94"/></g><g fill="#4CC7EA"><polygon points="30,26.25 34.98,29.12 34.98,34.88 30,37.75 25.02,34.88 25.02,29.12"/><rect x="30" y="29.79" width="26.55" height="4.42"/></g>
+</svg>
