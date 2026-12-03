@@ -28,7 +28,11 @@ smtp:
   # - { name: relay,      address: "10.0.0.10:25", tls: starttls }
 
   # Connections from other source addresses are closed before the greeting.
+  # Loopback lets tools on the gateway host itself connect (they still need a
+  # relay client profile to send).
   permitted_networks:
+    - 127.0.0.0/8
+    - ::1/128
     - 10.0.0.0/8
     - 172.16.0.0/12
     - 192.168.0.0/16

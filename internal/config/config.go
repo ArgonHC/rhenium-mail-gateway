@@ -158,7 +158,7 @@ func Default() *Config {
 				{Name: "submission", Address: "0.0.0.0:587", TLS: "starttls"},
 				{Name: "smtps", Address: "0.0.0.0:465", TLS: "implicit"},
 			},
-			PermittedNetworks:   []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"},
+			PermittedNetworks:   []string{"127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"},
 			MaxConnections:      512,
 			MaxConnectionsPerIP: 32,
 			MaxMessageBytes:     50 << 20,

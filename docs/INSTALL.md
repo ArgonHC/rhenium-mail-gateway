@@ -332,7 +332,7 @@ suggestion for typing mistakes).
 | `paths.log_dir` | `/var/log/rhenium` | Optional log file |
 | `paths.master_key` | `/etc/rhenium/master.key` | Master key file |
 | `smtp.listeners` | 587 STARTTLS, 465 implicit TLS | List of `{name, address, tls}`; `tls` is `starttls` or `implicit` |
-| `smtp.permitted_networks` | RFC 1918, `fc00::/7` | Source networks that may open SMTP sessions |
+| `smtp.permitted_networks` | loopback, RFC 1918, `fc00::/7` | Source networks that may open SMTP sessions |
 | `smtp.allow_plaintext_exceptions` | `false` | Must be `true` before any client may send without TLS |
 | `smtp.max_connections` | 512 | Concurrent SMTP sessions |
 | `smtp.max_connections_per_ip` | 32 | Concurrent sessions per source address |

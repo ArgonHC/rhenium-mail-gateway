@@ -53,12 +53,13 @@ settings to review before production.
   accepts mail from the internet, and never publish its SMTP ports.
 - **`smtp.permitted_networks`** is the first gate: connections from other
   addresses are closed before the SMTP greeting, without revealing anything.
-  The default lists all private ranges; reduce it to the networks that
-  actually contain sending systems:
+  The default lists loopback and all private ranges; reduce it to the
+  networks that actually contain sending systems:
 
   ```yaml
   smtp:
     permitted_networks:
+      - 127.0.0.0/8       # tools on the gateway host
       - 10.20.0.0/16      # server networks
       - 10.30.1.0/24      # network management
   ```

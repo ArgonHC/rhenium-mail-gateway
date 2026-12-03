@@ -49,7 +49,7 @@ func TestDefaultsApplyWhenOmitted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.SMTP.Listeners) != 2 || len(c.SMTP.PermittedNetworks) != 4 || c.HTTP.Address != "0.0.0.0:8443" {
+	if len(c.SMTP.Listeners) != 2 || len(c.SMTP.PermittedNetworks) != 6 || c.HTTP.Address != "0.0.0.0:8443" {
 		t.Fatalf("defaults missing: %+v", c.SMTP)
 	}
 }
