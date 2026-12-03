@@ -1,0 +1,15 @@
+run 47150998336 for 52cb523036e58e1865e0884305657c99ed5dac0679351d1ce6125c95c4d3d081
+test=success install=success installer=success
+test: success
+installer (debian:13): success
+installer (rockylinux/rockylinux:9): success
+installer (almalinux:9): success
+installer (registry.access.redhat.com/ubi9/ubi): success
+installer (quay.io/centos/centos:stream9): success
+installer (opensuse/leap:15.6): success
+installer (ubuntu:24.04): success
+installer (ubuntu:22.04): success
+installer (almalinux:10): success
+installer (debian:12): success
+install: success
+report: null
