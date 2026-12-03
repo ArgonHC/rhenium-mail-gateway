@@ -313,11 +313,12 @@ CREATE INDEX ix_dkim_active ON dkim_keys(domain) WHERE status = 'active';
 
 CREATE TABLE messages (
     id                      TEXT    PRIMARY KEY,       -- ULID; also the spool file name and SMTP queue id
-    client_id               INTEGER NOT NULL REFERENCES relay_clients(id) ON DELETE RESTRICT,
+    client_id               INTEGER REFERENCES relay_clients(id) ON DELETE RESTRICT,  -- NULL only for system messages
     state                   TEXT    NOT NULL CHECK (state IN (
                                 'queued', 'delivering', 'deferred', 'delivered', 'failed',
                                 'dlq', 'sandboxed', 'quarantined')),
     is_system               INTEGER NOT NULL DEFAULT 0 CHECK (is_system IN (0, 1)),  -- admin alerts, test emails (own worker lane)
+    pinned_upstream_id      INTEGER REFERENCES upstreams(id) ON DELETE SET NULL,      -- alert bypass: this upstream only, no routing
 
     received_at             INTEGER NOT NULL,
     remote_ip               TEXT    NOT NULL,
@@ -349,7 +350,8 @@ CREATE TABLE messages (
     finalized_at            INTEGER,                   -- set on delivered / failed / dlq; drives spool cleanup
     CHECK ((state IN ('queued', 'deferred')) = (next_attempt_at IS NOT NULL)),
     CHECK ((state = 'delivering') = (lease_owner IS NOT NULL AND lease_until IS NOT NULL)),
-    CHECK (rcpt_pending <= rcpt_total)
+    CHECK (rcpt_pending <= rcpt_total),
+    CHECK (client_id IS NOT NULL OR is_system = 1)
 ) STRICT;
 
 -- Scheduler: next due work. System messages (alerts) have a dedicated lane so a

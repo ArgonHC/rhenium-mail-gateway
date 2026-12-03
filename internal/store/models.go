@@ -204,9 +204,10 @@ type DKIMKey struct {
 // Message is a queue entry.
 type Message struct {
 	ID                   string  `db:"id"`
-	ClientID             int64   `db:"client_id"`
+	ClientID             int64   `db:"client_id,zeronull"` // 0 for system messages (alerts)
 	State                string  `db:"state"`
 	IsSystem             bool    `db:"is_system"`
+	PinnedUpstreamID     *int64  `db:"pinned_upstream_id"` // system messages: deliver through this upstream only
 	ReceivedAt           int64   `db:"received_at"`
 	RemoteIP             string  `db:"remote_ip"`
 	TLSVersion           *string `db:"tls_version"`

@@ -11,10 +11,35 @@ import (
 
 // A tiny row mapper: struct fields tagged `db:"column"` are matched to result
 // columns by name. Writes use explicit SQL generated from the same tags.
+// The option `db:"column,zeronull"` maps an int64 zero value to SQL NULL.
 
 type fieldMeta struct {
-	cols  []string
-	index map[string]int
+	cols     []string
+	index    map[string]int
+	zeroNull map[int]bool
+}
+
+// zeroNullScanner scans NULL into the zero value of an int64 field.
+type zeroNullScanner struct{ v reflect.Value }
+
+func (z zeroNullScanner) Scan(src any) error {
+	switch x := src.(type) {
+	case nil:
+		z.v.SetInt(0)
+	case int64:
+		z.v.SetInt(x)
+	default:
+		return fmt.Errorf("store: cannot scan %T into int64", src)
+	}
+	return nil
+}
+
+func (m *fieldMeta) arg(rv reflect.Value, idx int) any {
+	f := rv.Field(idx)
+	if m.zeroNull[idx] && f.Int() == 0 {
+		return nil
+	}
+	return f.Interface()
 }
 
 var metaCache sync.Map
@@ -23,14 +48,18 @@ func metaOf(t reflect.Type) *fieldMeta {
 	if m, ok := metaCache.Load(t); ok {
 		return m.(*fieldMeta)
 	}
-	m := &fieldMeta{index: map[string]int{}}
+	m := &fieldMeta{index: map[string]int{}, zeroNull: map[int]bool{}}
 	for i := 0; i < t.NumField(); i++ {
 		tag := t.Field(i).Tag.Get("db")
 		if tag == "" || tag == "-" {
 			continue
 		}
-		m.cols = append(m.cols, tag)
-		m.index[tag] = i
+		name, opt, _ := strings.Cut(tag, ",")
+		if opt == "zeronull" {
+			m.zeroNull[i] = true
+		}
+		m.cols = append(m.cols, name)
+		m.index[name] = i
 	}
 	metaCache.Store(t, m)
 	return m
@@ -81,7 +110,11 @@ func scanInto[T any](rows *sql.Rows) ([]T, error) {
 		ptrs := make([]any, len(names))
 		for i, n := range names {
 			if idx, ok := m.index[n]; ok {
-				ptrs[i] = rv.Field(idx).Addr().Interface()
+				if m.zeroNull[idx] {
+					ptrs[i] = zeroNullScanner{rv.Field(idx)}
+				} else {
+					ptrs[i] = rv.Field(idx).Addr().Interface()
+				}
 			} else {
 				ptrs[i] = &discard
 			}
@@ -131,7 +164,7 @@ outer:
 			}
 		}
 		cols = append(cols, c)
-		args = append(args, rv.Field(m.index[c]).Interface())
+		args = append(args, m.arg(rv, m.index[c]))
 	}
 	qs := strings.TrimSuffix(strings.Repeat("?, ", len(cols)), ", ")
 	res, err := q.ExecContext(ctx, fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", table, strings.Join(cols, ", "), qs), args...)
@@ -153,7 +186,7 @@ func update(ctx context.Context, q Execer, table, key string, v any, cols ...str
 			return fmt.Errorf("store: unknown column %s", c)
 		}
 		sets = append(sets, c+" = ?")
-		args = append(args, rv.Field(idx).Interface())
+		args = append(args, m.arg(rv, idx))
 	}
 	args = append(args, rv.Field(m.index[key]).Interface())
 	res, err := q.ExecContext(ctx, fmt.Sprintf("UPDATE %s SET %s WHERE %s = ?", table, strings.Join(sets, ", "), key), args...)

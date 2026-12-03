@@ -100,6 +100,13 @@ func New(o Options) *Queue {
 	if q.clientName == nil {
 		q.clientName = func(int64) string { return "" }
 	}
+	name := q.clientName
+	q.clientName = func(id int64) string {
+		if id == 0 {
+			return SystemClientName
+		}
+		return name(id)
+	}
 	return q
 }
 
@@ -307,7 +314,7 @@ func (q *Queue) complete(ctx context.Context, m *store.Message, rcpts []store.Re
 			if res.Status != Delivered {
 				lastErr = &out.Results[i]
 			}
-			ev := &store.LogEvent{TS: nowMS, Event: res.Status, MessageID: &m.ID, ClientID: &m.ClientID, ClientName: nilIfEmpty(clientName),
+			ev := &store.LogEvent{TS: nowMS, Event: res.Status, MessageID: &m.ID, ClientID: nilIfZero(m.ClientID), ClientName: nilIfEmpty(clientName),
 				RemoteIP: &m.RemoteIP, Sender: &m.EnvelopeFrom, OriginalSender: &m.OriginalEnvelopeFrom, Recipient: ptr(r.Address),
 				Subject: m.Subject, SizeBytes: &m.SizeBytes, Attempt: &m.Attempts, Response: r.LastResponse, EnhancedCode: r.LastEnhancedCode,
 				TLSVersion: nilIfEmpty(res.TLSVersion)}
@@ -351,7 +358,7 @@ func (q *Queue) complete(ctx context.Context, m *store.Message, rcpts []store.Re
 			m.State, m.NextAttemptAt, m.FinalizedAt = "dlq", nil, ptr(nowMS)
 			for _, r := range rcpts {
 				if r.State == "pending" || r.State == "deferred" {
-					logs = append(logs, &store.LogEvent{TS: nowMS, Event: "expired", MessageID: &m.ID, ClientID: &m.ClientID,
+					logs = append(logs, &store.LogEvent{TS: nowMS, Event: "expired", MessageID: &m.ID, ClientID: nilIfZero(m.ClientID),
 						ClientName: nilIfEmpty(clientName), Sender: &m.EnvelopeFrom, Recipient: ptr(r.Address), Subject: m.Subject,
 						Response: ptr("Queue lifetime exceeded; moved to the dead-letter queue")})
 				}
@@ -374,7 +381,9 @@ func (q *Queue) complete(ctx context.Context, m *store.Message, rcpts []store.Re
 	}
 	for _, res := range out.Results {
 		kind := map[string]int{Delivered: telemetry.Delivered, Deferred: telemetry.Deferred, Failed: telemetry.Failed}[res.Status]
-		q.stats.Add(m.ClientID, kind, 1, 0)
+		if m.ClientID != 0 {
+			q.stats.Add(m.ClientID, kind, 1, 0)
+		}
 		up := res.UpstreamName
 		if up == "" {
 			up = "none"
@@ -407,7 +416,7 @@ func (q *Queue) toDLQ(ctx context.Context, m *store.Message, reason string) {
 		q.log.Error("move message to DLQ", "message_id", m.ID, "error", err)
 		return
 	}
-	q.db.InsertLog(ctx, q.db.W, &store.LogEvent{Event: "expired", MessageID: &m.ID, ClientID: &m.ClientID, Sender: &m.EnvelopeFrom,
+	q.db.InsertLog(ctx, q.db.W, &store.LogEvent{Event: "expired", MessageID: &m.ID, ClientID: nilIfZero(m.ClientID), Sender: &m.EnvelopeFrom,
 		Subject: m.Subject, Response: ptr(reason)})
 	q.deadLettered(m, reason)
 }
@@ -536,7 +545,7 @@ func (q *Queue) Release(ctx context.Context, id string) error {
 		if err := q.db.UpdateMessage(ctx, tx, &m, "state", "next_attempt_at", "expires_at"); err != nil {
 			return err
 		}
-		return q.db.InsertLog(ctx, tx, &store.LogEvent{Event: "released", MessageID: &m.ID, ClientID: &m.ClientID, Sender: &m.EnvelopeFrom, Subject: m.Subject})
+		return q.db.InsertLog(ctx, tx, &store.LogEvent{Event: "released", MessageID: &m.ID, ClientID: nilIfZero(m.ClientID), Sender: &m.EnvelopeFrom, Subject: m.Subject})
 	})
 	if err == nil {
 		q.Notify()
@@ -559,7 +568,7 @@ func (q *Queue) Purge(ctx context.Context, id string) error {
 		rcpts, _ := q.db.Recipients(ctx, tx, id)
 		for _, r := range rcpts {
 			if r.State != "delivered" {
-				if err := q.db.InsertLog(ctx, tx, &store.LogEvent{Event: "purged", MessageID: &m.ID, ClientID: &m.ClientID, Sender: &m.EnvelopeFrom,
+				if err := q.db.InsertLog(ctx, tx, &store.LogEvent{Event: "purged", MessageID: &m.ID, ClientID: nilIfZero(m.ClientID), Sender: &m.EnvelopeFrom,
 					Recipient: ptr(r.Address), Subject: m.Subject}); err != nil {
 					return err
 				}

@@ -172,7 +172,13 @@ func (e *Engine) Deliver(ctx context.Context, m *store.Message, rcpts []store.Re
 			out.Results = append(out.Results, queue.RcptResult{RecipientID: r.ID, Address: r.Address, Status: queue.Failed, Code: 553, Enh: "5.1.3", Response: "Invalid recipient address"})
 			continue
 		}
-		route, err := snap.Route(client, sender, addr)
+		var route *store.Route
+		if m.PinnedUpstreamID != nil {
+			// Alert bypass: one dedicated upstream, no routing table.
+			route = &store.Route{Name: "alert bypass", Targets: []int64{*m.PinnedUpstreamID}}
+		} else {
+			route, err = snap.Route(client, sender, addr)
+		}
 		if err != nil {
 			out.Results = append(out.Results, queue.RcptResult{RecipientID: r.ID, Address: r.Address, Status: queue.Deferred, Code: 451, Enh: "4.4.0", Response: "No route configured for this recipient"})
 			continue
@@ -191,8 +197,9 @@ func (e *Engine) Deliver(ctx context.Context, m *store.Message, rcpts []store.Re
 		sig = nil
 	}
 	for _, g := range groups {
-		rid := g.route.ID
-		out.RouteID = &rid
+		if rid := g.route.ID; rid != 0 {
+			out.RouteID = &rid
+		}
 		res, atts := e.deliverGroup(ctx, snap, m, g, sig)
 		out.Results = append(out.Results, res...)
 		out.Attempts = append(out.Attempts, atts...)
