@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- firewalld service for the default listeners of Rhenium Mail Gateway.
+     install.sh generates /etc/firewalld/services/rhenium.xml from the ports in
+     rhenium.yaml; this file documents the defaults. Restrict the source
+     networks with a zone or rich rules (see docs/HARDENING.md). -->
+<service>
+  <short>Rhenium Mail Gateway</short>
+  <description>Outbound SMTP relay: SMTP submission with STARTTLS (587), SMTPS (465) and the HTTPS web UI and API (8443).</description>
+  <port protocol="tcp" port="587"/>
+  <port protocol="tcp" port="465"/>
+  <port protocol="tcp" port="8443"/>
+</service>

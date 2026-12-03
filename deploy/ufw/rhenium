@@ -1,0 +1,12 @@
+# ufw application profiles for Rhenium Mail Gateway (default ports).
+# install.sh copies this file to /etc/ufw/applications.d/rhenium.
+# Example: ufw allow from 10.0.0.0/8 to any app "Rhenium SMTP"
+[Rhenium SMTP]
+title=Rhenium Mail Gateway SMTP
+description=SMTP submission with STARTTLS (587) and SMTPS (465)
+ports=587,465/tcp
+
+[Rhenium Web]
+title=Rhenium Mail Gateway web UI
+description=HTTPS web UI, REST API and metrics (8443)
+ports=8443/tcp

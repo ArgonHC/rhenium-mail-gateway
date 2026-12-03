@@ -169,6 +169,17 @@ func (db *DB) Migrate(ctx context.Context) (applied []string, err error) {
 		return nil, err
 	}
 	sort.Strings(files)
+	known := 0
+	for _, f := range files {
+		var v int
+		fmt.Sscanf(filepath.Base(f), "%04d_", &v)
+		known = max(known, v)
+	}
+	for v := range done {
+		if v > known {
+			return nil, fmt.Errorf("%w: the database has schema version %d, this release knows up to %d; install the newer release or restore the pre-update backup", ErrSchemaNewer, v, known)
+		}
+	}
 	for _, f := range files {
 		name := filepath.Base(f)
 		var v int
@@ -193,6 +204,9 @@ func (db *DB) Migrate(ctx context.Context) (applied []string, err error) {
 	}
 	return applied, nil
 }
+
+// ErrSchemaNewer is returned when the database was migrated by a newer release.
+var ErrSchemaNewer = errors.New("database schema is newer than this release")
 
 // Pending returns migrations not yet applied (for 'rhenium migrate --dry-run').
 func (db *DB) Pending(ctx context.Context) ([]string, error) {

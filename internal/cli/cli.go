@@ -47,6 +47,7 @@ Service
   serve                          run the gateway (used by systemd)
   version                        print version information
   config validate                check rhenium.yaml and print the effective listeners
+  config ports                   print the TCP ports of all listeners, one per line
   migrate                        apply database migrations (run by update.sh)
   healthcheck [--url URL]        query /healthz of the local instance
 
@@ -90,10 +91,14 @@ func Main(args []string) int {
 	case "version", "--version", "-v":
 		fmt.Printf("Rhenium Mail Gateway %s (commit %s, built %s, %s)\n", buildinfo.Version, buildinfo.Commit, buildinfo.Date, buildinfo.GoVersion())
 	case "config":
-		if len(rest) == 0 || (rest[0] != "validate" && rest[0] != "check") {
-			return fail(errors.New("usage: rhenium config validate"))
+		switch {
+		case len(rest) > 0 && (rest[0] == "validate" || rest[0] == "check"):
+			err = validate(*cfgPath)
+		case len(rest) > 0 && rest[0] == "ports":
+			err = ports(*cfgPath)
+		default:
+			return fail(errors.New("usage: rhenium config validate | rhenium config ports"))
 		}
-		err = validate(*cfgPath)
 	case "migrate":
 		err = withApp(*cfgPath, args, func(ctx context.Context, a *app.App) error {
 			v := a.DB.SchemaVersion(ctx)
@@ -307,6 +312,23 @@ func validate(cfgPath string) error {
 	}
 	if cfg.SMTP.AllowPlaintextExceptions {
 		fmt.Println("\nWarning: smtp.allow_plaintext_exceptions is enabled.")
+	}
+	return nil
+}
+
+// ports prints the TCP ports of all listeners, one per line (used by
+// install.sh and update.sh for the firewall and the capability drop-in).
+func ports(cfgPath string) error {
+	cfg, err := loadConfig(cfgPath)
+	if err != nil {
+		return err
+	}
+	seen := map[int]bool{}
+	for _, p := range cfg.Ports() {
+		if !seen[p] {
+			seen[p] = true
+			fmt.Println(p)
+		}
 	}
 	return nil
 }

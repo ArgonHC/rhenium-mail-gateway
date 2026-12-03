@@ -1,0 +1,161 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# The repository uses the SHA-256 object format; the checkout steps below
+# initialise a SHA-256 repository and fetch the commit directly.
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+          REF: ${{ github.sha }}
+        run: |
+          git init -q --object-format=sha256 .
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}"
+          git fetch -q --depth=1 origin "$REF"
+          git checkout -q FETCH_HEAD
+          git config --unset-all http.https://github.com/.extraheader
+          git log -1 --format='%h %s'
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck
+          go version
+          node --version
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l cmd internal web)"
+          if [ -n "$unformatted" ]; then echo "gofmt needed:"; echo "$unformatted"; exit 1; fi
+      - name: go mod verify
+        run: go mod verify
+      - name: go vet
+        run: go vet ./...
+      - name: Tests
+        run: go test -count=1 ./...
+      - name: Tests with the race detector
+        run: CGO_ENABLED=1 go test -race -count=1 ./...
+      - name: Web UI syntax
+        run: make jscheck
+      - name: shellcheck
+        run: shellcheck -S warning scripts/*.sh
+      - name: Static builds (linux/amd64, linux/arm64)
+        run: |
+          make build VERSION=v0.0.0-ci
+          ./rhenium version
+          file rhenium | grep -q "statically linked"
+          CGO_ENABLED=0 GOARCH=arm64 go build -trimpath -o /dev/null ./cmd/rhenium
+      - name: Release archives
+        run: |
+          make release VERSION=v0.0.0-ci
+          tar -tzf dist/rhenium-v0.0.0-ci-linux-amd64.tar.gz
+
+  install:
+    # install.sh, update.sh (with migration and rollback) and uninstall.sh on
+    # a real systemd host, including the hardened unit and privileged ports.
+    runs-on: ubuntu-24.04
+    needs: test
+    steps:
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+          REF: ${{ github.sha }}
+        run: |
+          git init -q --object-format=sha256 .
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}"
+          git fetch -q --depth=1 origin "$REF"
+          git checkout -q FETCH_HEAD
+          git config --unset-all http.https://github.com/.extraheader
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Requirement check
+        run: sudo bash scripts/install.sh --check-only
+      - name: Install
+        run: |
+          make build VERSION=v0.0.0-ci.1
+          sudo bash scripts/install.sh --binary ./rhenium --non-interactive --hostname relay-ci.example.com | tee install.log
+          grep -q "Setup token" install.log
+          systemctl is-active rhenium
+          test -f /etc/systemd/system/rhenium.service.d/10-privileged-ports.conf
+          sudo stat -c '%U:%G %a' /etc/rhenium/master.key | grep -qx 'rhenium:rhenium 600'
+          rhenium healthcheck
+          ps -o user= -C rhenium | grep -qx rhenium
+          echo QUIT | timeout 10 openssl s_client -quiet -starttls smtp -connect 127.0.0.1:587 2>/dev/null | grep -q "^250"
+          curl -fsk https://127.0.0.1:8443/api/v1/setup | grep -q '"required":true'
+          systemd-analyze security rhenium --no-pager | tail -n 1
+      - name: Update with migration and health check
+        run: |
+          make build VERSION=v0.0.0-ci.2
+          sudo /usr/local/lib/rhenium/update.sh --binary ./rhenium --yes
+          rhenium version | grep -q v0.0.0-ci.2
+          rhenium healthcheck
+          sudo ls /var/backups/rhenium | grep -q pre-update.db
+      - name: Rollback
+        run: |
+          sudo /usr/local/lib/rhenium/update.sh --rollback --yes
+          rhenium version | grep -q v0.0.0-ci.1
+          rhenium healthcheck
+      - name: Uninstall
+        run: |
+          echo "delete rhenium data" | sudo /usr/local/lib/rhenium/uninstall.sh --purge
+          if systemctl is-active --quiet rhenium; then echo "service still active"; exit 1; fi
+          test ! -e /usr/local/bin/rhenium
+          test ! -e /var/lib/rhenium
+      - name: Service log
+        if: failure()
+        run: sudo journalctl -u rhenium --no-pager -n 200 || true
+
+  installer:
+    # Platform detection, package installation and release signature checks
+    # of install.sh on every supported distribution (containers without
+    # systemd, so the service itself is tested in the install job).
+    name: installer (${{ matrix.image }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - debian:12
+          - debian:13
+          - ubuntu:22.04
+          - ubuntu:24.04
+          - rockylinux/rockylinux:9
+          - almalinux:9
+          - almalinux:10
+          - quay.io/centos/centos:stream9
+          - registry.access.redhat.com/ubi9/ubi
+          - opensuse/leap:15.6
+    steps:
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+          REF: ${{ github.sha }}
+        run: |
+          git init -q --object-format=sha256 .
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}"
+          git fetch -q --depth=1 origin "$REF"
+          git checkout -q FETCH_HEAD
+          git config --unset-all http.https://github.com/.extraheader
+      - name: Self-test (detect, install prerequisites, verify signatures)
+        run: docker run --rm -v "$PWD:/src:ro" "${{ matrix.image }}" bash /src/scripts/install.sh --self-test
+      - name: Requirement check (informational)
+        run: docker run --rm -v "$PWD:/src:ro" "${{ matrix.image }}" bash /src/scripts/install.sh --check-only || true

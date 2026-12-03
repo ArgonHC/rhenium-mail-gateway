@@ -1,0 +1,58 @@
+# AppArmor profile for Rhenium Mail Gateway.
+#
+# Shipped in complain mode: violations are logged, not blocked. Install with
+# "install.sh --apparmor", watch the log for a while
+# (journalctl -k | grep 'apparmor="ALLOWED".*rhenium'), then enforce it:
+#   sudo aa-enforce /etc/apparmor.d/rhenium
+# See docs/HARDENING.md.
+
+abi <abi/3.0>,
+include <tunables/global>
+
+profile rhenium /usr/local/lib/rhenium/releases/*/rhenium flags=(complain,attach_disconnected) {
+  include <abstractions/base>
+  include <abstractions/nameservice>
+  include <abstractions/ssl_certs>
+
+  capability net_bind_service,
+
+  network inet stream,
+  network inet6 stream,
+  network inet dgram,
+  network inet6 dgram,
+  network unix stream,
+  network unix dgram,
+
+  /usr/local/lib/rhenium/releases/*/rhenium mr,
+
+  # configuration and master key (read-only)
+  /etc/rhenium/ r,
+  /etc/rhenium/** r,
+  /run/credentials/rhenium.service/ r,
+  /run/credentials/rhenium.service/** r,
+
+  # database, mail spool and logs
+  /var/lib/rhenium/ r,
+  /var/lib/rhenium/** rwlk,
+  /var/log/rhenium/ r,
+  /var/log/rhenium/** rw,
+  /var/backups/rhenium/ r,
+  /var/backups/rhenium/** rw,
+
+  # systemd notification, runtime and process metrics
+  /run/systemd/notify w,
+  @{PROC}/sys/net/core/somaxconn r,
+  @{PROC}/sys/kernel/hostname r,
+  /sys/kernel/mm/transparent_hugepage/hpage_pmd_size r,
+  owner @{PROC}/@{pid}/stat r,
+  owner @{PROC}/@{pid}/status r,
+  owner @{PROC}/@{pid}/limits r,
+  owner @{PROC}/@{pid}/fd/ r,
+  owner @{PROC}/@{pid}/cgroup r,
+  owner @{PROC}/@{pid}/mountinfo r,
+  /sys/fs/cgroup/** r,
+
+  # maintenance commands started as root re-execute themselves as the
+  # rhenium user through runuser
+  /{usr/,}{s,}bin/runuser Ux,
+}

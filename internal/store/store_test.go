@@ -201,3 +201,19 @@ func TestStatsRollup(t *testing.T) {
 		t.Fatal("rollup not idempotent")
 	}
 }
+
+func TestMigrateRefusesNewerSchema(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(filepath.Join(t.TempDir(), "n.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	db.W.Exec("INSERT INTO schema_migrations (version, name, applied_at) VALUES (9999, '9999_future.sql', 0)")
+	if _, err := db.Migrate(ctx); !errors.Is(err, ErrSchemaNewer) {
+		t.Fatalf("expected ErrSchemaNewer, got %v", err)
+	}
+}
