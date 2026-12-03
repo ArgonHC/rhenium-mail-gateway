@@ -1,32 +1,44 @@
-# Temporary: records module checksums (go.sum) for the first commit on main.
+# Temporary: records module checksums (go.sum) and a CI report for main.
 name: Bootstrap module checksums
 on:
   push:
     branches: [bootstrap]
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
   tidy:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out (SHA-256 object format)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git version
+          git init -q --object-format=sha256 .
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}"
+          git fetch -q --depth=1 origin "+refs/heads/bootstrap:refs/remotes/origin/bootstrap"
+          git checkout -q -B bootstrap origin/bootstrap
+          git log --oneline -1
       - uses: actions/setup-go@v5
         with:
           go-version: stable
           cache: false
-      - name: go mod tidy
+      - name: Tidy, build, vet and test (report committed to the branch)
         run: |
-          go version
-          go mod tidy
-          git diff --stat go.mod go.sum || true
-      - name: Commit go.mod and go.sum
-        run: |
+          set +e
+          {
+            echo "## go version"; go version
+            echo "## go mod tidy"; go mod tidy 2>&1; echo "exit=$?"
+            echo "## build (linux/amd64, static)"; CGO_ENABLED=0 go build ./... 2>&1; echo "exit=$?"
+            echo "## build (linux/arm64, static)"; CGO_ENABLED=0 GOARCH=arm64 go build ./... 2>&1; echo "exit=$?"
+            echo "## vet"; CGO_ENABLED=0 go vet ./... 2>&1; echo "exit=$?"
+            echo "## test"; CGO_ENABLED=0 go test -count=1 ./... 2>&1; echo "exit=$?"
+          } > ci-report.txt
+          cat ci-report.txt
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add go.mod go.sum
-          git commit -m "Record module checksums (go mod tidy)" || exit 0
-          git push origin HEAD:bootstrap
-      - name: Build (static) and vet
-        run: CGO_ENABLED=0 go build ./... && go vet ./...
-      - name: Tests
-        run: CGO_ENABLED=0 go test -count=1 ./...
+          git add go.mod ci-report.txt
+          test -f go.sum && git add go.sum
+          git commit -q -m "Record module checksums and CI report" && git push -q origin HEAD:bootstrap
