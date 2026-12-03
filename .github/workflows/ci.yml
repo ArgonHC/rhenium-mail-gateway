@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, ci-verify]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -166,3 +166,38 @@ jobs:
         run: docker run --rm -v "$PWD:/src:ro" "${{ matrix.image }}" bash /src/scripts/install.sh --self-test
       - name: Requirement check (informational)
         run: docker run --rm -v "$PWD:/src:ro" "${{ matrix.image }}" bash /src/scripts/install.sh --check-only || true
+
+  report:
+    # Temporary (ci-verify branch only): commits the job results and the logs
+    # of failed jobs to the branch.
+    if: always()
+    needs: [test, install, installer]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}"
+          git fetch -q --depth=1 origin ci-verify
+          git checkout -q -B ci-verify FETCH_HEAD
+          {
+            echo "run ${{ github.run_id }} for ${{ github.sha }}"
+            echo "test=${{ needs.test.result }} install=${{ needs.install.result }} installer=${{ needs.installer.result }}"
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/${{ github.run_id }}/jobs?per_page=50" --jq '.jobs[] | "\(.name): \(.conclusion)"'
+            for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${{ github.run_id }}/jobs?per_page=50" --jq '.jobs[] | select(.conclusion=="failure") | .id'); do
+              echo; echo "===== job $id ====="
+              curl -sSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" > "$RUNNER_TEMP/job.log" 2>&1 || true; sed -e "s/\x1b\[[0-9;]*m//g" "$RUNNER_TEMP/job.log" | sed 's/^[0-9T:.Z-]* //' | grep -v '^##\[group\]\|^##\[endgroup\]' | tail -n 150
+            done
+          } > ci-report.txt 2>&1
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ci-report.txt
+          git commit -q -m "CI report"
+          git push -q origin HEAD:ci-verify
