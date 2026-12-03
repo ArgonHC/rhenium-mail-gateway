@@ -1,0 +1,63 @@
+## go version
+go version go1.27.4 linux/amd64
+## go mod tidy
+go: downloading modernc.org/sqlite v1.61.1
+go: downloading golang.org/x/sys v0.49.0
+go: downloading modernc.org/libc v1.79.0
+go: downloading github.com/google/pprof v0.0.0-20261016150608-1facf8f91b50
+go: downloading modernc.org/fileutil v1.4.0
+go: downloading modernc.org/mathutil v1.7.1
+go: downloading github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec
+go: downloading github.com/mattn/go-isatty v0.0.24
+go: downloading github.com/dustin/go-humanize v1.1.0
+go: downloading github.com/google/uuid v1.6.0
+go: downloading github.com/ncruces/go-strftime v1.1.0
+go: downloading modernc.org/memory v1.12.1
+go: downloading golang.org/x/tools v0.52.0
+go: downloading modernc.org/ccgo/v4 v4.37.0
+go: downloading modernc.org/cc/v4 v4.30.3
+go: downloading modernc.org/goabi0 v0.2.0
+go: downloading modernc.org/sortutil v1.2.1
+go: downloading modernc.org/opt v0.2.0
+go: downloading modernc.org/strutil v1.2.1
+go: downloading modernc.org/token v1.1.0
+go: downloading golang.org/x/mod v0.42.0
+go: downloading modernc.org/gc/v2 v2.6.5
+go: downloading modernc.org/gc/v3 v3.2.0
+go: downloading golang.org/x/sync v0.24.0
+go: downloading github.com/hashicorp/golang-lru/v2 v2.0.7
+exit=0
+## build (linux/amd64, static)
+exit=0
+## build (linux/arm64, static)
+exit=0
+## vet
+exit=0
+## test
+?   	github.com/ArgonHC/rhenium-mail-gateway/internal/buildinfo	[no test files]
+ok  	github.com/ArgonHC/rhenium-mail-gateway/internal/config	0.007s
+?   	github.com/ArgonHC/rhenium-mail-gateway/internal/delivery	[no test files]
+ok  	github.com/ArgonHC/rhenium-mail-gateway/internal/dkim	0.230s
+?   	github.com/ArgonHC/rhenium-mail-gateway/internal/events	[no test files]
+ok  	github.com/ArgonHC/rhenium-mail-gateway/internal/ingress	1.775s
+ok  	github.com/ArgonHC/rhenium-mail-gateway/internal/mailfmt	0.004s
+ok  	github.com/ArgonHC/rhenium-mail-gateway/internal/netx	0.006s
+ok  	github.com/ArgonHC/rhenium-mail-gateway/internal/passwd	0.014s
+ok  	github.com/ArgonHC/rhenium-mail-gateway/internal/policy	0.007s
+ok  	github.com/ArgonHC/rhenium-mail-gateway/internal/protect	0.071s
+ok  	github.com/ArgonHC/rhenium-mail-gateway/internal/qr	0.013s
+ok  	github.com/ArgonHC/rhenium-mail-gateway/internal/queue	0.004s
+ok  	github.com/ArgonHC/rhenium-mail-gateway/internal/rewrite	0.004s
+ok  	github.com/ArgonHC/rhenium-mail-gateway/internal/secrets	0.029s
+ok  	github.com/ArgonHC/rhenium-mail-gateway/internal/smtpc	0.026s
+ok  	github.com/ArgonHC/rhenium-mail-gateway/internal/smtpd	0.066s
+ok  	github.com/ArgonHC/rhenium-mail-gateway/internal/spool	0.007s
+ok  	github.com/ArgonHC/rhenium-mail-gateway/internal/store	0.146s
+?   	github.com/ArgonHC/rhenium-mail-gateway/internal/store/devsqlite	[no test files]
+ok  	github.com/ArgonHC/rhenium-mail-gateway/internal/telemetry	0.007s
+ok  	github.com/ArgonHC/rhenium-mail-gateway/internal/ulid	0.004s
+ok  	github.com/ArgonHC/rhenium-mail-gateway/internal/vault	0.005s
+ok  	github.com/ArgonHC/rhenium-mail-gateway/internal/xcrypto/argon2	0.087s
+ok  	github.com/ArgonHC/rhenium-mail-gateway/internal/xcrypto/blake2b	0.041s
+ok  	github.com/ArgonHC/rhenium-mail-gateway/internal/yamlx	0.004s
+exit=0
