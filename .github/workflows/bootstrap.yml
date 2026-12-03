@@ -1,0 +1,32 @@
+# Temporary: records module checksums (go.sum) for the first commit on main.
+name: Bootstrap module checksums
+on:
+  push:
+    branches: [bootstrap]
+permissions:
+  contents: write
+jobs:
+  tidy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - name: go mod tidy
+        run: |
+          go version
+          go mod tidy
+          git diff --stat go.mod go.sum || true
+      - name: Commit go.mod and go.sum
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add go.mod go.sum
+          git commit -m "Record module checksums (go mod tidy)" || exit 0
+          git push origin HEAD:bootstrap
+      - name: Build (static) and vet
+        run: CGO_ENABLED=0 go build ./... && go vet ./...
+      - name: Tests
+        run: CGO_ENABLED=0 go test -count=1 ./...
