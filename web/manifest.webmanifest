@@ -1,0 +1,9 @@
+{
+  "name": "Rhenium Mail Gateway",
+  "short_name": "Rhenium",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#131A22",
+  "theme_color": "#131A22",
+  "icons": [{ "src": "/assets/logo-mark.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

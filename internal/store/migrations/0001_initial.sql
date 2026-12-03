@@ -83,7 +83,7 @@ CREATE TABLE admin_users (
     locked_until             INTEGER,
     last_login_at            INTEGER,
     last_login_ip            TEXT,
-    theme                    TEXT    NOT NULL DEFAULT 'system' CHECK (theme IN ('system', 'dark', 'light')),
+    theme                    TEXT    NOT NULL DEFAULT 'dark'   CHECK (theme IN ('system', 'dark', 'light')),
     disabled_at              INTEGER,
     created_at               INTEGER NOT NULL,
     updated_at               INTEGER NOT NULL,

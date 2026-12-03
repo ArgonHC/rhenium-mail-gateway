@@ -121,6 +121,28 @@ func (p *Principal) Actor() audit.Actor {
 	return audit.Actor{Type: "user", ID: &id, Name: p.Username, IP: p.IP}
 }
 
+// FieldError is a validation error for one input field.
+type FieldError struct {
+	Field string
+	Msg   string
+}
+
+func (e *FieldError) Error() string { return e.Msg }
+
+func fieldErr(field string, err error) error {
+	if err == nil {
+		return nil
+	}
+	m := err.Error()
+	if m != "" {
+		m = strings.ToUpper(m[:1]) + m[1:]
+		if !strings.HasSuffix(m, ".") {
+			m += "."
+		}
+	}
+	return &FieldError{Field: field, Msg: m}
+}
+
 // Errors.
 var (
 	ErrInvalid     = errors.New("invalid credentials")
@@ -255,10 +277,10 @@ func (s *Service) CompleteSetup(ctx context.Context, token, username, password, 
 		return nil, "", ErrSetupToken
 	}
 	if err := ValidateUsername(username); err != nil {
-		return nil, "", err
+		return nil, "", fieldErr("username", err)
 	}
 	if err := passwd.CheckPolicy(password, username, passwd.MinAdminLength); err != nil {
-		return nil, "", err
+		return nil, "", fieldErr("password", err)
 	}
 	hash, err := s.Hasher.Hash(password)
 	if err != nil {
@@ -584,10 +606,10 @@ func (s *Service) ChangePassword(ctx context.Context, p *Principal, current, nex
 		return "", ErrInvalid
 	}
 	if err := passwd.CheckPolicy(next, u.Username, passwd.MinAdminLength); err != nil {
-		return "", err
+		return "", fieldErr("new_password", err)
 	}
 	if current == next {
-		return "", errors.New("choose a password different from the current one")
+		return "", &FieldError{Field: "new_password", Msg: "Choose a password different from the current one."}
 	}
 	if err := s.SetPassword(ctx, &u, next, false); err != nil {
 		return "", err
@@ -700,7 +722,7 @@ func (s *Service) ConfirmTOTP(ctx context.Context, p *Principal, code string) ([
 	}
 	step, ok := VerifyTOTP(string(secret), code, s.now(), 0)
 	if !ok {
-		return nil, errors.New("the code is not valid; check the time on your device and try again")
+		return nil, &FieldError{Field: "code", Msg: "The code is not valid. Check the time on your device and try again."}
 	}
 	codes, hashes := s.newRecoveryCodes(10)
 	now := s.now().UnixMilli()

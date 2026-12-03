@@ -103,7 +103,7 @@ func DefaultRuntime() Runtime {
 		Retention: Retention{DeliveryLog: JD(30 * 24 * time.Hour), Sandbox: JD(7 * 24 * time.Hour),
 			ProtectionEvents: JD(90 * 24 * time.Hour), Delivered: JD(7 * 24 * time.Hour)},
 		Privacy: Privacy{LogSubjects: true, ReceivedHeader: "minimal"},
-		Session: Session{Idle: JD(30 * time.Minute), Absolute: JD(12 * time.Hour)},
+		Session: Session{Idle: JD(30 * time.Minute), Absolute: JD(12 * time.Hour), RequireMFA: true},
 		Alerts:  Alerts{MaxPerHour: 20, ExpiryWarnD: 21},
 	}
 }

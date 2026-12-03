@@ -24,6 +24,9 @@ type Submission struct {
 	// PinnedUpstreamID delivers through this upstream only (alert bypass);
 	// nil uses normal routing.
 	PinnedUpstreamID *int64
+	// ClientID attributes the message to a relay client (test e-mail); 0
+	// for messages of the gateway itself.
+	ClientID int64
 }
 
 // Submit spools and enqueues a system message.
@@ -48,7 +51,7 @@ func (q *Queue) Submit(ctx context.Context, sub Submission) (string, error) {
 	nowMS := now.UnixMilli()
 	set := q.settings()
 	from := sub.From.String()
-	m := &store.Message{ID: id, State: "queued", IsSystem: true, ReceivedAt: nowMS, RemoteIP: "127.0.0.1", EnvelopeFrom: from,
+	m := &store.Message{ID: id, ClientID: sub.ClientID, State: "queued", IsSystem: true, ReceivedAt: nowMS, RemoteIP: "127.0.0.1", EnvelopeFrom: from,
 		OriginalEnvelopeFrom: from, HeaderFrom: &from, SizeBytes: size, BodySHA256: sum, SpoolPath: rel,
 		RcptTotal: int64(len(sub.To)), RcptPending: int64(len(sub.To)), NextAttemptAt: &nowMS,
 		ExpiresAt: now.Add(set.Queue.TTL.D()).UnixMilli(), CreatedAt: nowMS, UpdatedAt: nowMS, PinnedUpstreamID: sub.PinnedUpstreamID}
@@ -59,7 +62,7 @@ func (q *Queue) Submit(ctx context.Context, sub Submission) (string, error) {
 	var logs []*store.LogEvent
 	for i, a := range sub.To {
 		rcpts[i] = store.Recipient{Address: a.String(), Domain: strings.ToLower(a.Domain)}
-		logs = append(logs, &store.LogEvent{TS: nowMS, Event: "accepted", MessageID: &m.ID, ClientName: ptr(SystemClientName),
+		logs = append(logs, &store.LogEvent{TS: nowMS, Event: "accepted", MessageID: &m.ID, ClientID: nilIfZero(sub.ClientID), ClientName: ptr(q.clientName(sub.ClientID)),
 			Sender: &m.EnvelopeFrom, OriginalSender: &m.OriginalEnvelopeFrom, Recipient: ptr(a.String()), Subject: m.Subject, SizeBytes: &m.SizeBytes})
 	}
 	err = q.db.Tx(ctx, func(tx store.Tx) error {

@@ -37,7 +37,7 @@ func (db *DB) CreateUser(ctx context.Context, q Execer, u *AdminUser) error {
 		u.PasswordChangedAt = now
 	}
 	if u.Theme == "" {
-		u.Theme = "system"
+		u.Theme = "dark"
 	}
 	id, err := insert(ctx, q, "admin_users", u, "id")
 	u.ID = id
