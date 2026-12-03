@@ -1,7 +1,7 @@
 # Rhenium Mail Gateway: Architecture
 
-**Status:** Phase 1 design, proposed for review
-**Companion documents:** [security-model.md](security-model.md) · [api.md](api.md) · [design-system.md](design-system.md) · schema in [`internal/store/migrations/0001_initial.sql`](../internal/store/migrations/0001_initial.sql)
+**Status:** as built in v0.1.0
+**Companion documents:** [security-model.md](security-model.md) · [API.md](API.md) · [design-system.md](design-system.md) · schema in [`internal/store/migrations/0001_initial.sql`](../internal/store/migrations/0001_initial.sql)
 
 Rhenium Mail Gateway is a centralized outbound SMTP relay ("smart host") for internal infrastructure. Hypervisor clusters, storage arrays, edge firewalls, monitoring engines and ERP applications submit mail to Rhenium; Rhenium authenticates each system, enforces its sender policy, protects the organization's sending reputation from malfunctioning sources, and relays mail to one or more upstream smart hosts with DKIM signatures, retries and full telemetry.
 
@@ -13,19 +13,19 @@ Rhenium Mail Gateway is a centralized outbound SMTP relay ("smart host") for int
 
 | # | Goal | Consequence for the design |
 |---|------|----------------------------|
-| G1 | No open relay under any configuration | Default-deny at every SMTP stage; a session must resolve to a known relay client before `MAIL FROM` is accepted. |
+| G1 | No open relay under any configuration | Default-deny at every SMTP stage; a session must resolve to a known relay client before `MAIL FROM` is accepted, and a client may only send as the senders it is authorized for. |
 | G2 | One artifact, every supported distribution | Single static Go binary (`CGO_ENABLED=0`), pure-Go SQLite, UI embedded with `go:embed`, no runtime packages. |
-| G3 | No mail is lost once `250` is sent | Message body is fsynced to the spool and indexed in SQLite (WAL, `synchronous=FULL`) before the acceptance reply. |
+| G3 | No mail is lost once `250` is sent | The message body is fsynced to the spool and indexed in SQLite (WAL, `synchronous=FULL`) before the acceptance reply. |
 | G4 | A malfunctioning appliance cannot damage sender reputation | Per-client rate limits, duplicate-storm suppression and an automatic circuit breaker sit in the ingress path, before queueing. |
 | G5 | Every decision is explainable | Each accept/reject/defer/deliver produces a delivery-log row with the SMTP code and reason; every administrative change produces an audit entry. |
-| G6 | Secure by default, explicit exceptions | TLS 1.2+ everywhere; plaintext is a per-client exception that also requires an opt-in in the root-owned config file. |
+| G6 | Secure by default, explicit exceptions | TLS 1.2+ everywhere; plaintext is a per-client exception that also requires an opt-in in the root-owned configuration file. |
 
-**Non-goals (v1)**
+**Non-goals (v0.x)**
 
 - Accepting inbound mail from the internet. Rhenium is not an MX and must not be exposed on public interfaces.
 - Content filtering (antivirus, spam scoring, DLP). Rhenium enforces *transport and sender* policy, not content policy.
-- Multi-node clustering. v1 is a single node; high availability is achieved with two independent instances behind client-side failover (most appliances accept a secondary relay). Shared-state clustering is a roadmap item.
-- OAuth 2.0 (XOAUTH2) upstream authentication. Planned after v1; the upstream model leaves room for it.
+- Multi-node clustering. One instance is one node; high availability is achieved with two independent instances and client-side failover (most appliances accept a secondary relay).
+- OAuth 2.0 (XOAUTH2) upstream authentication. The upstream model leaves room for it.
 
 ---
 
@@ -55,7 +55,7 @@ flowchart LR
   DEL -.->|failover| UP2[Fallback smart host]
   ADMIN[Administrators] -->|HTTPS| WEB
   PROM[Prometheus] -->|Bearer token| WEB
-  RH -->|Alert webhooks| HOOK[Chat / incident tooling]
+  RH -->|Alert e-mail and webhooks| HOOK[Chat and incident tooling]
   RH -.->|Release check, optional| GH[GitHub Releases API]
 ```
 
@@ -66,101 +66,58 @@ Trust boundaries are described in [security-model.md §2](security-model.md#2-as
 ## 3. Repository layout
 
 ```text
-rhenium/
-├── .github/
-│   ├── workflows/
-│   │   ├── ci.yml                     # vet, staticcheck, tests (+race), govulncheck, archtest, shellcheck
-│   │   └── release.yml                # on v* tags: linux/amd64 + linux/arm64 build, checksums.txt, GitHub Release
-│   ├── ISSUE_TEMPLATE/
-│   │   ├── bug_report.yml
-│   │   └── feature_request.yml
-│   ├── PULL_REQUEST_TEMPLATE.md
-│   └── dependabot.yml                 # gomod + github-actions
-├── cmd/
-│   └── rhenium/
-│       └── main.go                    # thin entry point → internal/cli
+rhenium-mail-gateway/
+├── .github/workflows/
+│   ├── ci.yml                 # gofmt, vet, tests (+race), shellcheck, static builds, packaging,
+│   │                          # install/update/rollback/uninstall on systemd, installer self-tests on 10 distributions
+│   └── release.yml            # on v* tags or published releases: archives, signed SHA256SUMS, SBOM, provenance
+├── cmd/rhenium/main.go        # entry point → internal/cli
 ├── internal/
-│   ├── app/                           # composition root: wiring, startup order, graceful shutdown
-│   ├── alert/                         # event bus, admin email bypass channel, webhooks (JSON/Slack/Teams), signing
-│   ├── archtest/                      # test-only: enforces the package layering in §4
-│   ├── audit/                         # append-only writer, HMAC chain, verification, journald anchoring
-│   ├── auth/                          # sessions, CSRF, login throttling, TOTP, recovery codes, API tokens, RBAC, setup token
-│   ├── cli/                           # subcommands: serve, version, keygen, migrate, admin, audit, backup, healthcheck
-│   ├── config/                        # rhenium.yaml loading/validation, runtime settings snapshot (atomic swap)
-│   ├── delivery/                      # router, upstream connection pools, response classification, health probes
-│   ├── dkim/                          # key generation, signing (RSA-2048, Ed25519), DNS TXT rendering
-│   ├── housekeeping/                  # retention pruning, spool GC, session expiry, stats rollups
-│   ├── mailfmt/                       # RFC 5321/5322 address, domain and header utilities
-│   ├── netx/                          # CIDR sets, IP normalization, SSRF guard for outbound HTTP
-│   ├── passwd/                        # Argon2id (PHC), bounded-concurrency verifier, verified-credential cache
-│   ├── policy/                        # client resolution, TLS policy, sender/recipient authorization, limits
-│   ├── protect/                       # sliding-window rate limiter, duplicate-storm detector, circuit breaker
-│   ├── queue/                         # message state machine, scheduler, leases, backoff, TTL, DLQ, quarantine
-│   ├── rewrite/                       # envelope/header rewriting, Message-ID/Date repair, trace header
-│   ├── smtpd/                         # listeners (STARTTLS/implicit TLS), sessions, ingress pipeline
-│   ├── spool/                         # crash-safe on-disk message files (write-fsync-rename), orphan recovery
-│   ├── store/                         # SQLite open/pragmas, migration runner, repositories
-│   │   └── migrations/
-│   │       └── 0001_initial.sql
-│   ├── telemetry/                     # slog setup, delivery-log writer, stats aggregator, Prometheus exposition
-│   ├── tlsmgr/                        # certificates (file, upload, ACME, self-signed), hot reload, TLS profiles
-│   ├── updatecheck/                   # GitHub Releases poller, semantic version comparison
-│   ├── httpapi/                       # router, middleware (auth, CSRF, CSP, rate limit), handlers, SSE, static UI
-│   ├── vault/                         # master key, HKDF subkeys, AES-256-GCM seal/open, key rotation
-│   └── version/                       # build metadata injected via -ldflags
-├── web/                               # embedded UI (package web, go:embed)
-│   ├── embed.go
-│   ├── index.html
-│   ├── assets/
-│   │   ├── logo-mark.svg
-│   │   ├── logo-dark.svg
-│   │   ├── logo-light.svg
-│   │   └── icons.svg                  # first-party icon sprite
-│   ├── css/
-│   │   ├── tokens.css                 # design tokens (dark default, light override)
-│   │   ├── base.css
-│   │   ├── components.css
-│   │   └── views.css
-│   ├── fonts/                         # Fira Sans + Fira Mono (woff2, OFL 1.1) and OFL.txt
-│   ├── js/
-│   │   ├── main.js                    # bootstrap, router, session, theme
-│   │   ├── api.js                     # fetch wrapper: CSRF header, problem+json errors, SSE
-│   │   ├── trusted-types.js           # the single Trusted Types policy
-│   │   ├── charts.js                  # first-party SVG time-series and sparkline renderer
-│   │   ├── components/                # shared UI components (table, status pill, dialog, toast…)
-│   │   └── views/                     # one module per navigation section
-│   └── vendor/                        # preact + htm ESM builds, pinned, with VENDOR.md (version, source, SHA-256)
+│   ├── alert/                 # alert dispatcher: e-mail (system lane), signed JSON, Slack and Teams webhooks
+│   ├── app/                   # composition root: wiring, startup order, graceful shutdown, scrape-time gauges
+│   ├── audit/                 # append-only audit log as an HMAC-SHA256 chain, verification, hourly anchor
+│   ├── auth/                  # setup token, login, TOTP, recovery codes, sessions, CSRF, step-up, API tokens, roles
+│   ├── buildinfo/             # version, commit and build date (ldflags)
+│   ├── cli/                   # serve, version, config, migrate, healthcheck, admin, audit, backup, keygen, key rotate
+│   ├── config/                # rhenium.yaml (strict), runtime settings with defaults and validation
+│   ├── delivery/              # routing, DKIM at send time, upstream transactions, failover, health and probes
+│   ├── dkim/                  # key generation, relaxed/relaxed signing, verification, DNS record rendering
+│   ├── events/                # typed operational events and an in-process bus
+│   ├── housekeeping/          # breaker evaluation, retention, spool GC, roll-ups, session expiry, queue samples
+│   ├── ingress/               # SMTP session backend: client resolution, policy, protection, rewrite, spool commit
+│   ├── mailfmt/               # RFC 5321/5322 addresses, domains, patterns, header parsing and folding
+│   ├── netx/                  # CIDR sets, SSRF guard for outbound HTTP
+│   ├── passwd/                # Argon2id (PHC), bounded concurrency, verification cache, password policy
+│   ├── policy/                # immutable policy snapshot: clients, limits, sender/recipient checks, routes
+│   ├── protect/               # sliding-window rate limits, duplicate fingerprints, circuit breakers
+│   ├── qr/                    # QR encoder for TOTP enrollment (SVG)
+│   ├── queue/                 # message state machine, scheduler with system lane, leases, backoff, TTL, DLQ
+│   ├── rewrite/               # envelope and header rewriting, Message-ID/Date repair, trace and loop detection
+│   ├── secrets/               # sealed secrets and data keys on top of the vault
+│   ├── smtpc/                 # SMTP client (STARTTLS, implicit TLS, AUTH, SPKI pinning)
+│   ├── smtpd/                 # SMTP server (listeners, sessions, STARTTLS, AUTH, strict DATA reader)
+│   ├── spool/                 # crash-safe message files (write, fsync, rename, dir fsync), reconciliation
+│   ├── store/                 # SQLite (one writer, read pool), migrations, repositories
+│   │   ├── devsqlite/         # test-only cgo driver for offline development (build tag rhenium_devsqlite)
+│   │   └── migrations/0001_initial.sql
+│   ├── telemetry/             # slog setup, rotating log file, delivery-log writer, statistics, Prometheus text format
+│   ├── tlsmgr/                # certificates: files, uploads, self-signed bootstrap, ACME (RFC 8555, HTTP-01)
+│   ├── ulid/                  # sortable message IDs
+│   ├── updatecheck/           # GitHub Releases poller with ETag and semantic version comparison
+│   ├── vault/                 # master key, HKDF subkeys, AES-256-GCM seal/open
+│   ├── web/                   # HTTPS server, REST API, SSE, /healthz, /metrics, security headers, embedded UI
+│   ├── xcrypto/               # vendored golang.org/x/crypto argon2 and blake2b (BSD-3-Clause)
+│   └── yamlx/                 # strict YAML subset parser for rhenium.yaml
+├── web/                       # embedded UI: index.html, app.css, js/ (ES modules), assets/, fonts/ (Fira Sans, OFL)
 ├── deploy/
-│   ├── systemd/rhenium.service
 │   ├── config/rhenium.example.yaml
-│   ├── firewalld/rhenium.xml          # firewalld service definition
-│   ├── ufw/rhenium                    # ufw application profile
-│   └── apparmor/usr.local.bin.rhenium # optional profile (ships in complain mode)
-├── scripts/
-│   ├── install.sh
-│   └── update.sh
-├── docs/
-│   ├── assets/banner-github.svg
-│   ├── architecture.md
-│   ├── security-model.md
-│   ├── api.md
-│   ├── design-system.md
-│   ├── configuration.md               # Phase 2: full rhenium.yaml reference
-│   └── operations/                    # Phase 4: install, upgrade, backup/restore, firewall, SELinux/AppArmor, monitoring
-├── test/
-│   ├── integration/                   # end-to-end: real listeners, fake upstream, queue crash recovery
-│   └── testdata/                      # certificates, sample appliance messages, DKIM vectors
-├── .editorconfig
-├── .gitignore
-├── .golangci.yml
-├── go.mod
-├── go.sum
-├── Makefile                           # build, test, lint, release-local, checksums
-├── CHANGELOG.md
-├── CONTRIBUTING.md
-├── LICENSE                            # Apache-2.0
-├── README.md
-└── SECURITY.md
+│   ├── systemd/rhenium.service, 10-privileged-ports.conf
+│   ├── firewalld/rhenium.xml · ufw/rhenium · apparmor/rhenium.apparmor
+│   └── release-signing-key.pub
+├── scripts/install.sh · update.sh · uninstall.sh
+├── docs/                      # INSTALL, HARDENING, API, RELEASING, architecture, security model, design system
+├── Makefile · go.mod · go.sum
+└── README.md · SECURITY.md · CONTRIBUTING.md · CHANGELOG.md · LICENSE · NOTICE
 ```
 
 ---
@@ -169,68 +126,57 @@ rhenium/
 
 ### 4.1 Layering
 
-Imports point **downward only**. A package may import any package in a lower layer and none in its own or a higher layer, except where a same-layer edge is listed explicitly. `internal/archtest` parses `go list -deps -json` in CI and fails the build on any violation, so the boundaries cannot erode silently.
+Imports point downward only. The composition root (`app`) is the only package that knows every component; engines receive their collaborators as interfaces or function values (`Settings func() config.Runtime`, `Snapshot func() *policy.Snapshot`), which keeps them testable in isolation and allows configuration changes to take effect without restarts.
 
 ```mermaid
 flowchart TB
-  L5["L5 · entry: cmd/rhenium · cli · app"]
-  L4["L4 · interface: httpapi"]
-  L3["L3 · engines: smtpd · queue · delivery · alert · auth · updatecheck · housekeeping"]
-  L2["L2 · domain: policy · rewrite · protect · dkim · spool · audit · tlsmgr"]
-  L1["L1 · infrastructure: config · store · telemetry"]
-  L0["L0 · foundation: version · netx · mailfmt · passwd · vault"]
+  L5["entry · cmd/rhenium · cli · app"]
+  L4["interface · web"]
+  L3["engines · ingress · queue · delivery · alert · auth · tlsmgr · updatecheck · housekeeping"]
+  L2["domain · policy · rewrite · protect · dkim · spool · audit · secrets · smtpd · smtpc"]
+  L1["infrastructure · config · store · telemetry · events"]
+  L0["foundation · buildinfo · netx · mailfmt · passwd · vault · ulid · yamlx · qr · xcrypto"]
   L5 --> L4 --> L3 --> L2 --> L1 --> L0
 ```
 
-| Package | Layer | Responsibility | Notable allowed imports |
-|---|---|---|---|
-| `version` | L0 | Version, commit, build date (ldflags). | stdlib |
-| `netx` | L0 | CIDR sets (prefix trie), IP canonicalization, outbound-HTTP SSRF guard (deny loopback, link-local, metadata ranges unless allowlisted). | stdlib |
-| `mailfmt` | L0 | Address parsing (RFC 5321 path, RFC 5322 mailbox), IDNA/SMTPUTF8 handling, domain validity (`.local`, single-label, IP literal detection), header folding. | stdlib, `golang.org/x/net/idna` |
-| `passwd` | L0 | Argon2id hash/verify in PHC format, rehash detection, concurrency-bounded verifier, short-lived verified-credential cache. | `x/crypto/argon2` |
-| `vault` | L0 | Master key load and permission check, HKDF-SHA256 subkeys, AES-256-GCM seal/open with AAD, key rotation. | stdlib |
-| `config` | L1 | Parse and validate `rhenium.yaml`; build the immutable runtime snapshot from YAML + DB settings; atomic snapshot swap on change. | `go.yaml.in/yaml/v3`, `netx` |
-| `store` | L1 | Connection pool (1 writer, N readers), pragmas, embedded migrations, repositories per aggregate. Stores ciphertext, never decrypts. | `modernc.org/sqlite` |
-| `telemetry` | L1 | `log/slog` JSON handler (stdout → journald, optional rotating file), delivery-log batch writer, per-minute stats aggregator, Prometheus text exposition. | `store` |
-| `policy` | L2 | Resolve a session to a relay client (network, credentials, both); TLS policy; sender and recipient authorization; size/recipient limits. Pure decisions, no I/O beyond injected lookups. | `config`, `netx`, `mailfmt` |
-| `rewrite` | L2 | Envelope sender rewriting; `From`/`Sender`/`Reply-To` rewriting; `Message-ID`/`Date` repair; `Received` and trace header; loop detection. Streaming, bounded header buffer. | `mailfmt` |
-| `protect` | L2 | Sliding-window counters (minute/hour/day), duplicate fingerprints, circuit-breaker state machine and persistence. | `store`, `config` |
-| `dkim` | L2 | Key generation, signing (relaxed/relaxed, oversigned `From`), DNS TXT record rendering and DNS verification. | `emersion/go-msgauth`, `vault` |
-| `spool` | L2 | Message files: `tmp/` write → fsync → rename into `msg/<shard>/` → fsync dir; read, delete; orphan detection. | stdlib |
-| `audit` | L2 | Append entries with HMAC chain; verify chain; hourly chain-head anchor to journald. | `store`, `vault` |
-| `tlsmgr` | L2 | Certificate sources (file, UI upload, ACME via `autocert` with vault-backed cache, generated self-signed); hot reload; TLS 1.2+ profiles. | `x/crypto/acme/autocert`, `store`, `vault` |
-| `queue` | L3 | Enqueue transactionally with the spool, scheduler, leases, backoff with jitter, TTL, DLQ, quarantine/release, retry/purge. | `store`, `spool`, `telemetry` |
-| `delivery` | L3 | Route resolution, recipient grouping, per-upstream connection pools and throttles, DKIM at send time, reply classification, failover, upstream health. | `queue`, `dkim`, `tlsmgr`, `emersion/go-smtp` |
-| `smtpd` | L3 | Listeners on 25/465/587, `go-smtp` backend, session state, ingress pipeline (policy → protect → rewrite → spool/queue). | `policy`, `protect`, `rewrite`, `queue`, `spool`, `tlsmgr`, `passwd` |
-| `alert` | L3 | Typed events, per-channel rate limiting and coalescing, webhook delivery with HMAC signatures, email channel that enqueues *system* messages on a dedicated lane. | `queue`, `store`, `vault`, `netx` |
-| `auth` | L3 | Login flow, sessions, CSRF tokens, TOTP (RFC 6238), recovery codes, API tokens, roles, step-up re-authentication, setup token. | `passwd`, `vault`, `store`, `audit` |
-| `updatecheck` | L3 | Periodic release check with ETag, semantic version comparison, status persistence. | `x/mod/semver`, `store`, `netx` |
-| `housekeeping` | L3 | Scheduled maintenance: retention pruning in bounded batches, spool GC, expired sessions, stats rollups, WAL checkpoints. | `store`, `spool`, `queue` |
-| `httpapi` | L4 | HTTP server, security headers, authentication middleware, JSON handlers, SSE stream, static UI with fingerprinted asset paths. | all L0–L3, `web` |
-| `app` | L5 | Constructs everything in dependency order and owns process lifecycle. | all |
-| `cli` | L5 | Command-line interface. | `app` and lower |
+| Package | Responsibility |
+|---|---|
+| `vault` | Master key file (`rhenium-master-key:v1:<base64url>`), permission check, HKDF-SHA256 key-encryption key, AES-256-GCM seal/open with additional data `rhenium/v1/secret/<id>/<purpose>`. Honours systemd credentials (`$CREDENTIALS_DIRECTORY/master.key`). |
+| `secrets` | Sealed secrets in the `secrets` table (upstream passwords, DKIM keys, TOTP seeds, webhook URLs and signing keys, TLS keys, ACME account key); a canary detects a wrong master key at start; data keys (audit MAC key, recovery-code HMAC key); re-encryption for key rotation. |
+| `passwd` | Argon2id (m = 64 MiB, t = 3, p = 4) in PHC format, rehash detection, a semaphore that bounds concurrent hashes, a 10-minute cache of successful verifications (HMAC of the presented secret), a dummy verification for unknown users, password policy. |
+| `yamlx`, `config` | Strict parser for a documented YAML subset (no anchors, tags or multi-line scalars; unknown keys are errors with a suggestion). Runtime settings with defaults and validation. |
+| `store` | SQLite through `database/sql`: one writer connection (`BEGIN IMMEDIATE`) and a read-only pool; pragmas `journal_mode=WAL`, `synchronous=FULL`, `foreign_keys=ON`, `busy_timeout=10000`; embedded migrations (refusing a database from a newer release); repositories; `VACUUM INTO` backups. Stores ciphertext only. |
+| `smtpd` | SMTP server: implicit TLS and STARTTLS, `AUTH PLAIN`/`LOGIN` only over TLS, per-IP and global connection caps, command and data timeouts, pipelining-safe STARTTLS, a DATA reader that accepts only `CRLF.CRLF` and rejects bare CR or LF. |
+| `ingress` | The session backend: client resolution, TLS policy, circuit breaker, rate limits, size and recipient limits, sender rewriting and authorization, recipient policy, routing check, header processing, duplicate detection, spool commit and queue insert. |
+| `policy` | An immutable snapshot of clients, routes, upstreams and protection defaults, swapped atomically after every configuration change. |
+| `rewrite` | Envelope and `From:` rewriting, `Reply-To`/`Sender` handling, `Message-ID` and `Date` repair, `Received` line per privacy setting, `X-Rhenium-Trace` loop marker. |
+| `protect` | Sliding-window counters (minute, hour, day), duplicate fingerprints, breaker state machine with persistence and events. |
+| `queue` | Scheduler with a normal lane and a system lane, leases, exponential backoff with jitter, TTL, DLQ, quarantine release, retry, purge, crash recovery, saturation events. |
+| `delivery` | Per-recipient routing, DKIM signing once per message, one SMTP transaction per route group, failover, per-upstream concurrency and throttles, reply classification, upstream health and probes. |
+| `smtpc` | SMTP client with TLS 1.2+, private CA bundles, SPKI pinning, `AUTH` refused without TLS. |
+| `dkim` | RSA-2048 and Ed25519 keys, relaxed/relaxed canonicalization, oversigned `From`, verification (used by tests, including the RFC 8463 example), DNS TXT rendering with 255-byte strings. |
+| `audit` | Append-only log; each entry's MAC covers the previous MAC and the canonical entry; verification; hourly chain-head anchor in the system journal. |
+| `auth` | Setup token, login with throttling and lockout, TOTP (RFC 6238) with replay protection, recovery codes, sessions, CSRF tokens, step-up, API tokens, roles and token scopes. |
+| `alert` | Event routing to channels, coalescing, retries, signed webhooks, e-mail via the system lane. |
+| `tlsmgr` | Certificates for the web UI and SMTP: files (reloaded when changed), uploads, a self-signed bootstrap certificate, an ACME client (RFC 8555, HTTP-01, ES256 account key), renewal, expiry warnings. |
+| `web` | HTTPS server, `/api/v1`, server-sent events, `/livez`, `/healthz`, `/metrics`, security headers, embedded UI. |
+| `app`, `cli` | Composition and process lifecycle; command line. |
 
-Same-layer edges allowed: `delivery → queue` (delivery consumes the queue API) and `alert → queue` (system messages). No other same-layer imports.
+### 4.2 Dependency policy
 
-### 4.2 Third-party dependency budget
+Rhenium has **one** third-party Go module: `modernc.org/sqlite` (BSD-3-Clause), a cgo-free SQLite, required by the static-binary goal. Everything else is the Go standard library or in-house code:
 
-Every dependency must be pure Go, permissively licensed, and justified against the standard library.
+| Need | Implementation | Reason |
+|---|---|---|
+| SMTP server and client | `internal/smtpd`, `internal/smtpc` | Full control over the DATA reader (SMTP smuggling defense), TLS policy, AUTH rules and limits; small, tested state machines. |
+| DKIM | `internal/dkim` | Signing must cover exactly the folded header that is transmitted; verified against the RFC 8463 test vector and a verifier. |
+| YAML | `internal/yamlx` | The configuration uses a small, documented subset; strictness and precise error messages matter more than generality. Cross-checked against PyYAML. |
+| Argon2id | `internal/xcrypto` | Vendored `golang.org/x/crypto/argon2` and `blake2b` from the Go project (BSD-3-Clause, see `internal/xcrypto/README.md`), unmodified apart from import paths. |
+| Prometheus format | `internal/telemetry` | The text exposition format is a few hundred lines; `client_golang` would add a large dependency tree. |
+| ACME | `internal/tlsmgr` | HTTP-01 with an ES256 account key is a compact protocol; tested against an in-process ACME server that verifies every JWS. |
+| Web UI | Vanilla ES modules | No third-party JavaScript at all; no build step; strict CSP without exceptions. |
 
-| Module | Used for | License | Why not stdlib / in-house |
-|---|---|---|---|
-| `modernc.org/sqlite` | SQLite without cgo | BSD-3-Clause | Mandated by the static-binary requirement. |
-| `github.com/emersion/go-smtp` | SMTP server and client protocol engine | MIT | Mature ESMTP implementation (STARTTLS, AUTH via `AuthSession`, PIPELINING, SIZE, enhanced status codes). Reimplementing the protocol state machine adds risk, not value. |
-| `github.com/emersion/go-sasl` | SASL PLAIN / LOGIN | MIT | Required by go-smtp. |
-| `github.com/emersion/go-msgauth` | DKIM signing (RSA, Ed25519) | MIT | Canonicalization is subtle; a widely used implementation with test vectors is safer. |
-| `golang.org/x/crypto` | `argon2`, `acme`, `acme/autocert` | BSD-3-Clause | Argon2id and ACME are not in the standard library. |
-| `golang.org/x/mod` | `semver` | BSD-3-Clause | Correct pre-release ordering for update checks. |
-| `golang.org/x/net` | `idna` | BSD-3-Clause | Internationalized domain names in addresses and routes. |
-| `go.yaml.in/yaml/v3` | `rhenium.yaml` | MIT / Apache-2.0 | The YAML organization's maintained continuation of the archived `gopkg.in/yaml.v3`. |
-| `rsc.io/qr` | TOTP enrollment QR code (rendered as SVG) | BSD-3-Clause | Small, dependency-free encoder. |
-
-Deliberately **not** used: Prometheus `client_golang` (the text exposition format is written in-house in ~300 lines and avoids a large transitive tree), web frameworks (stdlib `net/http` routing with method and path patterns is sufficient), ORMs, and logging libraries (`log/slog`).
-
-**Toolchain:** `go.mod` declares `go 1.26`; CI and releases build with the latest Go 1.27.x patch release. Builds use `CGO_ENABLED=0 -trimpath -buildvcs=true -ldflags "-s -w -X …/version.*"` for reproducible output.
+**Toolchain:** `go.mod` declares Go 1.26. Releases build with `CGO_ENABLED=0 -trimpath -ldflags "-s -w -X …/buildinfo.*"`.
 
 ---
 
@@ -240,51 +186,51 @@ Deliberately **not** used: Prometheus `client_golang` (the text exposition forma
 
 | Command | Purpose |
 |---|---|
-| `rhenium serve [--config PATH]` | Run the gateway (systemd `ExecStart`). |
-| `rhenium version [--json]` | Print version, commit, build date, Go version (used by `update.sh`). |
-| `rhenium config validate [--config PATH]` | Validate configuration and file permissions without starting. |
-| `rhenium keygen --out PATH` | Generate a 256-bit master key (`0600`); refuses to overwrite an existing file. |
-| `rhenium migrate [--dry-run]` | Apply pending migrations (also done automatically by `serve`). |
-| `rhenium admin setup-token` | Issue a new single-use onboarding token while no administrator exists. |
-| `rhenium admin reset-password USER` · `reset-mfa USER` · `unlock USER` | Break-glass account recovery from the host shell. Each action is audited. |
-| `rhenium audit verify` | Verify the audit HMAC chain end to end. |
-| `rhenium backup --out DIR` | Online, consistent database snapshot (`VACUUM INTO`) plus config; master key copied only with `--include-key`. |
-| `rhenium healthcheck [--url URL]` | Probe `/healthz`; exit code for scripts. |
-| `rhenium key rotate` | Re-seal every secret under a new master key (service stopped). |
+| `rhenium serve` | Run the gateway (systemd `ExecStart`, `Type=notify`). |
+| `rhenium version` | Version, commit, build date, Go version. |
+| `rhenium config validate` | Validate `rhenium.yaml` and print the effective listeners. |
+| `rhenium config ports` | TCP ports of all listeners, one per line (used by the installer). |
+| `rhenium migrate` | Apply pending migrations (also done at start). |
+| `rhenium healthcheck [--url URL]` | Query `/healthz`; exit code for scripts. |
+| `rhenium admin setup-token` | Issue a single-use onboarding token (24 h) while no administrator exists. |
+| `rhenium admin reset-password USER` · `reset-mfa USER` · `unlock USER` | Break-glass account recovery from the host shell; each action is audited. |
+| `rhenium audit verify` | Verify the audit chain end to end. |
+| `rhenium backup FILE` | Online, consistent database snapshot (`VACUUM INTO`). |
+| `rhenium keygen --out FILE` | Create a master key file (`0600`); never overwrites. |
+| `rhenium key rotate --new FILE` | Re-encrypt all secrets under a new master key (service stopped). |
+
+Maintenance commands started as root re-execute themselves as the `rhenium` user (`runuser`), so files they create keep the right owner; `serve` refuses to run as root.
 
 ### 5.2 Startup sequence (fail closed)
 
 1. Load and validate `rhenium.yaml`. Unknown keys are errors.
-2. Check ownership and modes of `/etc/rhenium/master.key` (`0600` or `0400`, owned by the service user) and of the data directory (`0750`). Refuse to start if either is too permissive.
-3. Load the master key; derive subkeys (HKDF-SHA256 with distinct `info` labels).
-4. Open SQLite; apply pragmas; run pending migrations inside a transaction.
-5. Open the `vault.canary` secret. A wrong master key stops startup with an explicit error instead of producing unreadable secrets later.
-6. Load TLS material. If no certificate is configured for the Web UI, generate a self-signed ECDSA P-256 certificate, store it, and log its SHA-256 fingerprint.
-7. Recover the queue: release expired leases, re-index spool files, quarantine orphans (see §10.4).
-8. Rebuild protection counters from `stats_minute` / `stats_hour` so a restart cannot reset a daily rate limit.
-9. Start the HTTPS listener, then the SMTP listeners, then the delivery workers.
-10. Mark `/healthz` ready.
+2. Load the master key and check that the file is not readable by others; derive the key-encryption key.
+3. Open SQLite, apply pragmas, run pending migrations (refusing a schema from a newer release).
+4. Open the vault canary. A wrong master key stops the start with an explicit error instead of producing unreadable secrets later.
+5. Load runtime settings and build the policy snapshot; rebuild protection counters from `stats_minute`/`stats_hour` so a restart cannot reset a daily limit.
+6. Load TLS material; without a configured certificate, generate a self-signed ECDSA P-256 certificate and log its fingerprint.
+7. Recover the queue: release expired leases, delete `tmp/` files, reconcile spool and index (§10.4).
+8. Bind all SMTP listeners (a bind failure stops the start), start the web server and background services, then the SMTP sessions; notify systemd (`READY=1`).
 
 ### 5.3 Concurrency
 
 | Component | Goroutines | Notes |
 |---|---|---|
 | SMTP listeners | 1 per listener + 1 per session | Global and per-IP connection caps; deadlines on every read. |
-| Argon2id verifier | bounded semaphore (default 4) | Prevents memory exhaustion by AUTH floods; successful verifications are cached for 10 minutes as an HMAC of the presented secret. |
-| Queue scheduler | 1 | Polls `ix_messages_due` and the system-lane index; hands work to upstream pools. |
-| Delivery workers | per upstream, `max_connections` each | Connection reuse with `RSET`; per-upstream throttles. |
-| Telemetry aggregator | 1 | Batches delivery-log inserts (≤ 250 ms or 500 rows) and flushes per-minute counters. |
-| Housekeeping | 1 | Cron-style tasks; deletes in batches of 5 000 rows to keep write locks short. |
-| Alert dispatcher | 1 | Serialized per channel; exponential backoff; signs payloads. |
-| Update checker | 1 | Disabled entirely when `update_check.enabled: false`. |
-
-The database uses one writer connection (`SetMaxOpenConns(1)` on the write pool, `BEGIN IMMEDIATE`) and a separate read pool, which avoids `SQLITE_BUSY` lock upgrades under WAL.
+| Argon2id | bounded semaphore (default 4) | Prevents memory exhaustion by AUTH floods; successful verifications are cached for 10 minutes. |
+| Queue scheduler | 1 + workers | Claims due messages in batches; `queue.workers` (default 16) concurrent deliveries; one slot is always kept for the system lane. |
+| Delivery | per message | Per-upstream semaphore (`max_connections`) and fixed-window throttles (`rate_per_minute`, `rate_per_hour`); one connection per transaction. |
+| Delivery-log writer | 1 | Batches rejection events written outside a message transaction. |
+| Statistics | 1 | Flushes per-minute counters every 10 s. |
+| Housekeeping | 1 | Breaker evaluation every 10 s, samples every minute, retention every 10 minutes, roll-ups hourly. |
+| Alert dispatcher | 1 + deliveries | Coalesces per channel, retries webhooks with backoff. |
+| Update checker | 1 | Not started with `update_check.enabled: false`. |
 
 ### 5.4 Shutdown and reload
 
-- `SIGTERM`: listeners stop accepting; new connection attempts get `421 4.3.2 Service shutting down`; open sessions get up to 30 s to finish `DATA`; workers finish or release their leases; counters flush; WAL checkpoint; exit.
-- `SIGHUP`: reload certificates and the reloadable subset of `rhenium.yaml` (logging level, retention, update check). Listener addresses require a restart.
-- Policy changes made in the UI apply immediately: the API writes to SQLite, then publishes a new immutable policy snapshot via `atomic.Pointer`. Sessions already past `MAIL FROM` finish under the snapshot they started with.
+- `SIGTERM`: listeners close; idle sessions receive `421 4.3.2`; sessions inside a transaction get up to 30 s to finish; workers finish or release their leases; statistics flush; the audit chain head is anchored; exit.
+- `SIGHUP`: logged. Certificate files are reloaded automatically when they change; changes to `rhenium.yaml` need a restart.
+- Policy changes made in the UI apply immediately: the API writes to SQLite, then publishes a new immutable snapshot. Sessions already past `MAIL FROM` finish under the snapshot they started with.
 
 ---
 
@@ -294,76 +240,10 @@ Two sources with a strict split:
 
 | Source | Owner | Contains | Changed by |
 |---|---|---|---|
-| `/etc/rhenium/rhenium.yaml` | root (`0640 root:rhenium`) | Bootstrap and security-boundary settings: listener addresses, file paths, TLS files, ACME, permitted networks, plaintext capability, logging, update check. | Configuration management or an administrator with shell access; service restart or `SIGHUP`. |
-| SQLite (`settings` table and policy tables) | service | Operational policy: relay clients, upstreams, routes, DKIM, protection defaults, retention, alert channels. | Web UI / REST API; every change audited. |
+| `/etc/rhenium/rhenium.yaml` | `root:rhenium 0640` | Bootstrap and security-boundary settings: listeners, permitted networks, plaintext capability, message size bound, certificates, ACME, paths, logging, update check. | An administrator with shell access or configuration management; restart. |
+| SQLite (`settings` and policy tables) | service | Operational policy: relay clients, upstreams, routes, DKIM, protection defaults, queue, retention, privacy, sign-in policy, alert channels. | Web UI or REST API; every change audited. |
 
-The service cannot write to `/etc` (`ProtectSystem=strict`), so nothing done in the Web UI can widen a boundary that root has set in the file. Example:
-
-```yaml
-# /etc/rhenium/rhenium.yaml
-instance:
-  name: relay-01                                  # shown in the UI header and in alerts
-  hostname: relay-01.corp.example.com             # EHLO name and Received header
-
-paths:
-  data_dir: /var/lib/rhenium
-  log_dir: /var/log/rhenium
-  master_key: /etc/rhenium/master.key
-
-smtp:
-  listeners:
-    - { name: submission, address: "0.0.0.0:587", tls: starttls }
-    - { name: smtps,      address: "0.0.0.0:465", tls: implicit }
-    - { name: relay,      address: "10.0.0.10:25", tls: starttls }   # internal interface only
-  permitted_networks:                             # connections from elsewhere are dropped at accept
-    - 10.0.0.0/8
-    - 172.16.0.0/12
-    - 192.168.0.0/16
-    - fc00::/7
-  allow_plaintext_exceptions: false               # must be true before any client can use plaintext
-  max_connections: 512
-  max_connections_per_ip: 32
-  certificate: managed                            # 'managed' (UI upload / ACME) or 'file'
-  # cert_file: /etc/rhenium/tls/relay.crt
-  # key_file:  /etc/rhenium/tls/relay.key
-
-http:
-  address: "0.0.0.0:8443"
-  certificate: managed
-  trusted_proxies: []                             # CIDRs allowed to set X-Forwarded-For
-
-acme:
-  enabled: false
-  directory_url: https://acme-v02.api.letsencrypt.org/directory   # or an internal ACME CA
-  email: pki@example.com
-  domains: [relay-01.corp.example.com]
-  challenge: http-01                              # http-01 (binds :80) or tls-alpn-01 (UI on :443)
-
-logging:
-  level: info
-  file: { enabled: true, max_size_mb: 100, max_files: 5 }
-
-update_check:
-  enabled: true                                   # false for air-gapped networks
-  interval: 24h
-  repository: <GITHUB_OWNER>/rhenium
-```
-
-Runtime settings keys (JSON values in `settings`), with defaults:
-
-| Key | Default | Meaning |
-|---|---|---|
-| `queue.ttl` | `"48h"` | Time from acceptance until an undeliverable message moves to the DLQ. |
-| `queue.backoff` | `{"initial":"1m","factor":2,"max":"1h","jitter":0.2}` | Retry schedule. |
-| `queue.dlq_retention` | `"14d"` | How long DLQ bodies are kept for inspection. |
-| `queue.saturation` | `{"depth":10000,"oldest":"30m","spool_free_pct":10}` | Thresholds for the `queue.saturation` alert and the disk guard. |
-| `protection.defaults` | `{"max_message_bytes":26214400,"max_recipients":100,"per_minute":60,"per_hour":600,"per_day":5000,"dup_window":"10m","dup_threshold":5,"dup_action":"suppress","breaker_action":"quarantine","breaker_cooldown":"15m"}` | Global defaults inherited by clients. |
-| `retention.delivery_log` | `"30d"` | Delivery-log pruning age. |
-| `retention.sandbox` | `"7d"` | Sandbox message retention. |
-| `privacy.log_subjects` | `true` | Store message subjects in logs and queue metadata. |
-| `privacy.received_header` | `"minimal"` | `full` includes the client IP; `minimal` records only the instance; `none` omits Rhenium's `Received` line. |
-| `security.session` | `{"idle":"30m","absolute":"12h"}` | Admin session lifetimes. |
-| `security.require_mfa` | `false` | Require TOTP enrollment for all administrators. |
+The service cannot write to `/etc` (`ProtectSystem=strict`), so nothing done in the web UI can widen a boundary that root has set in the file. The full reference of both is in [INSTALL.md §6](INSTALL.md#6-configuration-reference).
 
 ---
 
@@ -375,80 +255,73 @@ Every check happens at the earliest stage that has enough information, so unauth
 sequenceDiagram
   autonumber
   participant C as Internal system
-  participant S as smtpd
+  participant S as smtpd / ingress
   participant P as policy / protect
   participant Q as spool + queue
   C->>S: TCP connect
-  S->>P: source IP in permitted_networks?
-  P-->>S: no → close (554 5.7.1)
+  S->>P: source in permitted_networks? caps? disk space?
   S-->>C: 220 relay-01 ESMTP
   C->>S: EHLO
-  S-->>C: 250 STARTTLS, SIZE, 8BITMIME, ENHANCEDSTATUSCODES, PIPELINING (+AUTH only once TLS is up or a plaintext exception applies)
+  S-->>C: 250 STARTTLS, SIZE, 8BITMIME, ENHANCEDSTATUSCODES, PIPELINING (AUTH only over TLS)
   C->>S: STARTTLS (TLS 1.2+)
   C->>S: AUTH PLAIN …
-  S->>P: verify Argon2id (bounded), bind client, check source CIDR if auth_mode = both
+  S->>P: Argon2id (bounded), bind client, check source network if auth_mode = both
   C->>S: MAIL FROM:<root@node01.local> SIZE=…
-  S->>P: client resolved? enabled? breaker? rate window? size? rewrite → sender allowed?
+  S->>P: client? enabled? TLS policy? breaker? rate windows? size? rewrite → sender allowed?
   C->>S: RCPT TO:<ops@example.com>
-  S->>P: recipient policy, max recipients, route exists
+  S->>P: recipient policy, max recipients, a route exists
   C->>S: DATA
-  S->>Q: stream to spool (size cap, bare CR/LF reject, header limits, loop check, duplicate fingerprint, header rewrite)
-  Q-->>S: fsync + rename + commit
+  S->>Q: strict reader → header processing → duplicate check → spool (fsync) → index (transaction)
   S-->>C: 250 2.0.0 Ok: queued as 01JF…
 ```
 
 | Stage | Checks | Failure reply |
 |---|---|---|
-| Connect | Source IP within `smtp.permitted_networks`; global and per-IP connection caps; disk guard. | Drop / `421 4.7.0 Too many connections` / `421 4.3.1 Insufficient system storage` |
-| `EHLO` | Syntax. Extensions advertised depend on TLS state; `AUTH` is not advertised on a plaintext session unless the source IP belongs to a client with a plaintext exception. | `501 5.5.4` |
-| `STARTTLS` | TLS 1.2 minimum; TLS 1.2 limited to ECDHE with AES-GCM or ChaCha20-Poly1305; TLS 1.3 suites per Go defaults. | Handshake failure |
-| `AUTH` | `PLAIN` and `LOGIN` only, only over TLS (or a plaintext exception). Failures counted per IP and per username with progressive delay; lockout after repeated failures. | `538 5.7.11 Encryption required` · `535 5.7.8 Authentication credentials invalid` · `454 4.7.0 Temporary authentication failure` |
-| `MAIL FROM` | Session resolved to an enabled client (see §7.1); TLS policy satisfied; circuit breaker not open with `reject`/`defer`; rate windows not exhausted; `SIZE` ≤ limit; effective sender (after rewriting) matches the client's allowed senders. | `530 5.7.0 Authentication required` · `550 5.7.1 Sender not permitted for this client` · `451 4.7.1 Rate limit exceeded, retry later` · `552 5.3.4 Message size exceeds limit` |
-| `RCPT TO` | Address syntax; client recipient restrictions; `max_recipients`; a route resolves for the recipient domain. | `550 5.7.1 Recipient not permitted` · `452 4.5.3 Too many recipients` · `550 5.4.4 No route to destination` |
-| `DATA` | Streamed to `spool/tmp` with a hard size cap; bare CR or bare LF rejects the message (SMTP smuggling defense, RFC 5321 §2.3.8); header block ≤ 64 KiB; > 30 `Received` lines or our own trace header ⇒ loop; duplicate fingerprint evaluated after headers; header rewriting applied while streaming. | `552 5.3.4` · `554 5.6.0 Message contains bare CR or LF` · `554 5.4.6 Routing loop detected` · per `dup_action` |
-| Commit | `fsync(file)` → `rename` → `fsync(dir)` → `INSERT` message + recipients + delivery-log row in one transaction → reply. | `451 4.3.0 Queue write failed` (spool file removed) |
+| Connect | Source IP within `smtp.permitted_networks` (others are closed without a banner); global and per-IP connection caps; disk guard. | close · `421 4.7.0` · `421 4.3.1 Insufficient system storage` |
+| `EHLO` | Syntax. `AUTH` is advertised only once TLS is active (or for a plaintext exception). | `501 5.5.4` |
+| `STARTTLS` | TLS 1.2 minimum; TLS 1.2 limited to ECDHE with AES-GCM or ChaCha20-Poly1305; pipelined input after `STARTTLS` is discarded. | handshake failure |
+| `AUTH` | `PLAIN` and `LOGIN`, only over TLS. 10 failures in 15 minutes block the address and the user name for 15 minutes; 3 failures end the session. | `538 5.7.11` · `535 5.7.8` · `454 4.7.0` |
+| `MAIL FROM` | Session resolved to an enabled client (§7.1); TLS policy; breaker action; rate windows; `SIZE` within limit; effective sender (after rewriting) authorized. | `530 5.7.0` · `550 5.7.1` · `451 4.7.1` · `552 5.3.4` |
+| `RCPT TO` | Syntax; recipient restrictions; maximum recipients; a route resolves. | `550 5.7.1` · `452 4.5.3` · `550 5.4.4` |
+| `DATA` | Strict reader: only `CRLF.CRLF` ends the data, bare CR or LF rejects the message (SMTP smuggling defense); hard size cap; header limits (64 KiB, 998-byte lines); more than 30 `Received` lines or our own trace header ⇒ loop; one `From:` header; header `From:` authorized; duplicate fingerprint. | `552 5.3.4` · `554 5.6.0` · `554 5.4.6` · `550 5.7.1` · per `dup_action` |
+| Commit | `fsync(file)` → `rename` → `fsync(dir)` → message, recipients and delivery-log rows in one transaction → reply. | `451 4.3.0` (spool file removed) |
 
-Sandbox clients run the identical pipeline; the commit stores the message in state `sandboxed`, which the scheduler never picks up. The Web UI shows its headers and body for inspection until `retention.sandbox` expires.
-
-The bare CR/LF check must see raw bytes before dot-decoding. Phase 2 verifies the pinned `go-smtp` version's DATA reader against this requirement; if it normalizes line endings first, `smtpd` installs its own validating reader.
+Sandbox clients run the identical pipeline; the commit stores the message as `sandboxed`, which the scheduler never picks up. Administrators can inspect such messages (headers and, after re-authentication, the full message) until `retention.sandbox` expires; they are never delivered.
 
 ### 7.1 Client resolution
 
 ```text
-candidates := clients whose networks contain the source IP (longest prefix wins)
 if AUTH succeeded as client X:
     if X.auth_mode == "both" and source IP not in X.networks → reject (535)
     session.client = X
 else:
-    pick the single candidate with auth_mode == "network"; if none → 530 at MAIL FROM
-    (two network-mode clients on the same most-specific prefix is a configuration error,
-     rejected by the API when the second one is saved)
+    the network-mode client whose networks contain the source IP with the
+    longest prefix; none → 530 at MAIL FROM
+    (two network-mode clients with the same network are rejected by the API)
 ```
 
 ### 7.2 Plaintext exceptions
 
-A plaintext session is accepted only when **all** of the following are true: `smtp.allow_plaintext_exceptions: true` in the root-owned config file; the client's `tls_policy` is `plaintext_allowed`; the source IP is inside one of that client's networks. Every plaintext session emits a `plaintext_session` protection event and increments `rhenium_smtp_plaintext_sessions_total{client}`. The UI marks such clients with a persistent warning banner.
+A session without TLS may send only when **all** of the following are true: `smtp.allow_plaintext_exceptions: true` in the root-owned configuration file; the client's `tls_policy` is `plaintext_allowed`; the source IP is inside one of that client's networks. Credentials are never accepted without TLS. The web UI marks such clients with a persistent warning, and `rhenium_smtp_plaintext_sessions_total` counts the sessions.
 
 ---
 
 ## 8. Sender and header rewriting
 
-Appliances frequently emit senders such as `root@node01.local`, `admin@localhost` or `<>`, which fail SPF/DMARC upstream. Each client profile can rewrite them:
+Appliances frequently emit senders such as `root@node01.local`, `admin@localhost` or `<>`, which fail SPF and DMARC upstream. Each client profile can rewrite them:
 
 | Mode | Envelope (`MAIL FROM`) | Header (`From:`) |
 |---|---|---|
-| `off` | Unchanged; must match allowed senders. | Unchanged. |
-| `invalid_only` | Rewritten when the domain is not a valid public FQDN (single label, `.local`, `.localdomain`, `.lan`, `.internal`, IP literal) or is not covered by the client's allowed senders. | Same rule applied to the `From:` address. |
-| `always` | Always replaced by `rewrite_envelope_from`. | Always replaced by `rewrite_header_from`. |
+| `off` | Unchanged; must be an allowed sender. | Unchanged; must be an allowed sender. |
+| `invalid_only` | Rewritten when the domain is not a public FQDN (single label, `.local`, `.lan`, `.internal`, `.corp`, `.home.arpa`, IP literal …) or not an allowed sender. | Same rule for the `From:` address. |
+| `always` | Always replaced by the configured address. | Always replaced by the configured address. |
 
-Rules:
-
-- When `From:` is rewritten, the display name becomes `rewrite_display_name` (for example `Storage Array (DC1)`) and, if `preserve_reply_to` is set and no `Reply-To:` exists, the original address is kept in `Reply-To:` only when it is a valid routable address. Internal hostnames are never copied into outbound headers.
-- `Sender:` headers that contradict the rewritten `From:` are removed.
-- A missing or invalid `Message-ID` (no `@`, local-only domain) is regenerated as `<ULID@instance-hostname>`; a missing `Date` is added.
-- Rhenium prepends one `Received:` header according to `privacy.received_header` and adds `X-Rhenium-Trace: <instance_id>` for loop detection. The trace header carries no hostnames or IPs.
+- When `From:` is rewritten, the display name becomes the configured one (for example `Storage Array (DC1)`); with `preserve_reply_to`, the original address is kept in `Reply-To:` only when it is a routable address and no `Reply-To:` exists. Internal host names are never copied into outbound headers.
+- `Sender:` and `Return-Path:` headers are removed; foreign trace headers are dropped.
+- A missing or invalid `Message-ID` is regenerated as `<ULID@instance-hostname>`; a missing `Date` is added.
+- Rhenium prepends one `Received:` line according to `privacy.received_header` (`full` includes the client address, `minimal` only the instance, `none` adds none) and `X-Rhenium-Trace: <instance-id>` for loop detection.
 - Rewriting operates on the header block only. Bodies are never modified, so DKIM signatures applied later cover exactly what was accepted.
-- Configured rewrite values are validated when saved (single address, no CR/LF, domain covered by an active DKIM key or flagged in the UI if not).
+- Sender authorization is default-deny: a client without allowed senders can only send as its rewrite targets; the API refuses a client that has neither.
 
 ---
 
@@ -456,38 +329,35 @@ Rules:
 
 ### 9.1 Rate limiting
 
-Sliding-window counters per client and per window (minute, hour, day), evaluated at `MAIL FROM`:
+Sliding-window counters per client for minute, hour and day, evaluated at `MAIL FROM`:
 
 ```text
-estimate = count(current fixed window) + count(previous window) × (1 − elapsed_fraction(current window))
-allow if estimate < limit
+estimate = count(current fixed window) + count(previous window) × (1 − elapsed fraction of the current window)
+allow if estimate < limit                       (a limit of 0 means unlimited)
 ```
 
-This uses two counters per window, is accurate to within a few percent of a true sliding log, and costs O(1) memory per client. Counters live in memory and are reconstructed at startup from `stats_minute` (minute and hour windows) and `stats_hour` (day window). Exceeding a limit returns `451 4.7.1`, which well-behaved clients retry later; sustained violation is a circuit-breaker trigger.
+Two counters per window, O(1) memory per client, accurate to a few percent of a true sliding log. Counters are rebuilt at start from `stats_minute` and `stats_hour`. Exceeding a limit returns `451 4.7.1`, which well-behaved clients retry later; sustained violation trips the circuit breaker. Suppressed duplicates do not count toward rate limits.
 
-Upstreams can carry their own `rate_per_minute` / `rate_per_hour` to honour provider throttles; the delivery engine applies these as token buckets and simply defers when exhausted.
+Upstreams can carry `rate_per_minute` and `rate_per_hour` to honour provider throttles; when exhausted, the delivery engine fails over or defers.
 
 ### 9.2 Duplicate-storm suppression
 
-A failing appliance often sends the same alert in a tight loop. For each accepted message:
+A failing appliance often sends the same alert in a tight loop. For each message:
 
 ```text
-subject_norm = lowercase(subject)
-               → replace runs of digits with "#"
-               → replace hex/UUID-like tokens with "~"
-               → collapse whitespace
+subject_norm = lowercase(subject) → digit runs to "#" → hex/UUID-like tokens to "~" → collapsed whitespace
 fingerprint  = SHA-256(client_id ‖ subject_norm ‖ sorted(lowercase(recipients)))
 ```
 
-Fingerprints are counted in a sliding window (`dup_window`, default 10 min). When a fingerprint exceeds `dup_threshold` (default 5), further copies trigger the client's `dup_action`:
+When a fingerprint exceeds `dup_threshold` (default 5) within `dup_window` (default 10 min), further copies trigger the client's `dup_action`:
 
 | Action | SMTP reply | Effect |
 |---|---|---|
-| `suppress` (default) | `250 2.0.0 Ok: suppressed duplicate` | Body discarded, `suppressed` delivery-log event, counter incremented. The appliance stops retrying. |
-| `defer` | `451 4.7.1 Duplicate message rate exceeded` | Appliance retries later. |
-| `reject` | `550 5.7.1 Duplicate message rejected` | Permanent failure. |
+| `suppress` (default) | `250 2.0.0 Ok: suppressed duplicate` | Body discarded, `suppressed` delivery-log event. The appliance stops retrying. |
+| `defer` | `451 4.7.1` | The appliance retries later. |
+| `reject` | `550 5.7.1` | Permanent failure. |
 
-When the window closes, one summary entry records how many copies were suppressed, so information is not lost.
+When a storm ends, one protection event records how many copies were suppressed.
 
 ### 9.3 Circuit breaker
 
@@ -495,30 +365,22 @@ When the window closes, one summary entry records how many copies were suppresse
 stateDiagram-v2
   [*] --> Closed
   Closed --> Open: trip condition met
-  Open --> HalfOpen: cooldown elapsed
-  HalfOpen --> Closed: probe budget passes without new violations
-  HalfOpen --> Open: violation during probe (cooldown doubles, capped at 6 h)
+  Open --> HalfOpen: cool-down elapsed
+  HalfOpen --> Closed: probe window passes without new violations
+  HalfOpen --> Open: violation during probe (cool-down doubles, capped at 6 h)
   Open --> Closed: administrator reset
-  Closed --> Open: administrator quarantine
+  Closed --> Open: administrator quarantine (no automatic reopening)
 ```
 
-Trip conditions (any, per client, evaluated over the last 5 minutes): rate-limit rejections ≥ 3× the per-minute limit; a duplicate storm suppressing ≥ 50 messages; upstream permanent rejections for this client's mail ≥ 20 % of ≥ 20 attempts (a strong signal that the client is damaging reputation).
+Trip conditions (any, per client, over the last 5 minutes): rate-limit rejections ≥ `trip_rate_multiple` × the per-minute limit (default 3); suppressed duplicates ≥ `trip_duplicates` (default 50); upstream permanent rejections ≥ `trip_reject_ratio` (default 20 %) of at least `trip_reject_minimum` (default 20) attempts.
 
-While **open**, the client's `breaker_action` applies at `MAIL FROM`:
-
-| Action | Behaviour |
-|---|---|
-| `quarantine` (default) | Accept and hold messages in state `quarantined`. An administrator can release (re-queue) or purge them. Nothing reaches the upstream. |
-| `defer` | `451 4.7.0 Temporarily throttled` |
-| `reject` | `554 5.7.0 Client suspended by policy` |
-
-In **half-open**, the client may send up to 10 messages per minute under normal rules. Each transition writes a `protection_events` row and updates `circuit_breakers`; opening emits exactly one `circuit_breaker.opened` alert per trip, subject to each channel's `min_interval_seconds`.
+While **open**, the client's breaker action applies at `MAIL FROM`: `quarantine` (default; accept and hold for review, nothing reaches the upstream), `defer` (`451 4.7.0`) or `reject` (`554 5.7.0`). In **half-open**, the client may send `half_open_per_minute` messages (default 10); a clean `half_open_probe_window` (default 5 min) closes the breaker. Every transition writes a protection event and emits one alert.
 
 ### 9.4 Global safeguards
 
-- **Disk guard:** if free space on the spool filesystem falls below `queue.saturation.spool_free_pct`, new connections receive `421 4.3.1` until space recovers.
-- **Queue saturation:** depth or oldest-message age above thresholds emits `queue.saturation` (and `queue.recovered` on return).
-- **Alert isolation:** system messages are never subject to client rate limits or breakers and have their own scheduler lane. They are capped at 20 per hour in total so that the alerting path cannot itself become a flood source.
+- **Disk guard:** below `queue.spool_free_percent` free space, new connections receive `421 4.3.1`.
+- **Queue saturation:** depth or oldest-message age above thresholds emits `queue.saturation` (and `queue.recovered`).
+- **Alert isolation:** alert e-mail is never subject to client limits or breakers, uses the system lane and is capped at `alerts.max_per_hour` (default 20).
 
 ---
 
@@ -528,13 +390,12 @@ In **half-open**, the client may send up to 10 messages per minute under normal 
 
 ```text
 /var/lib/rhenium/queue/
-├── tmp/                    # in-flight DATA streams; anything here at startup is deleted
-└── msg/
-    └── 7f/                 # shard = first byte of SHA-256(message id), hex
-        └── 01JF3W2Q8Z4B6N0C9D5E7F1G2H.eml
+├── tmp/          # in-flight DATA streams; deleted at start
+├── msg/7f/01JF3W2Q8Z4B6N0C9D5E7F1G2H.eml    # shard = first byte of SHA-256(message ID)
+└── orphans/      # files without an index row, never delivered automatically
 ```
 
-Files are `0600`, directories `0700`, owned by `rhenium`. The SQLite `messages` row stores the relative path and the body's SHA-256, verified before every delivery attempt. A mismatch moves the message to the DLQ with reason `spool integrity`.
+Files are `0600`, directories `0700`, owned by `rhenium`. The message row stores the relative path and the body's SHA-256, verified before every delivery attempt; a mismatch moves the message to the DLQ.
 
 ### 10.2 State machine
 
@@ -544,107 +405,88 @@ stateDiagram-v2
   [*] --> sandboxed: sandbox client
   [*] --> quarantined: breaker open (quarantine)
   queued --> delivering: lease acquired
-  deferred --> delivering: next_attempt_at reached
+  deferred --> delivering: next attempt due
   delivering --> delivered: all recipients 2xx
-  delivering --> deferred: any 4xx / connection error, TTL not reached
-  delivering --> failed: all remaining recipients 5xx
+  delivering --> deferred: 4xx or connection error, TTL not reached
+  delivering --> failed: remaining recipients 5xx
   delivering --> dlq: TTL exceeded or spool integrity error
   deferred --> dlq: TTL exceeded
-  quarantined --> queued: administrator release
-  dlq --> queued: administrator retry
-  failed --> queued: administrator retry
+  quarantined --> queued: release
+  dlq --> queued: retry
+  failed --> queued: retry
   quarantined --> [*]: purge
-  dlq --> [*]: purge / retention
-  delivered --> [*]: spool deleted
+  dlq --> [*]: purge or retention
+  delivered --> [*]: retention (body removed at delivery)
   sandboxed --> [*]: retention
 ```
 
-Invariants enforced by `CHECK` constraints in the schema: `next_attempt_at` is set exactly when the state is `queued` or `deferred`; a lease owner and expiry exist exactly when the state is `delivering`.
+`CHECK` constraints enforce the invariants: `next_attempt_at` is set exactly when the state is `queued` or `deferred`; a lease owner and expiry exist exactly when the state is `delivering`. Delivered messages drop their spool body immediately and keep metadata for `retention.delivered_metadata`.
 
 ### 10.3 Retry schedule
 
-`delay(n) = min(initial × factorⁿ⁻¹, max) × (1 ± jitter)`. With defaults (1 min, ×2, cap 1 h, ±20 %) the attempts land at roughly 1, 2, 4, 8, 16, 32, 60, 60 … minutes until `queue.ttl` (48 h) expires, after which the message moves to the DLQ and a delivery-log `expired` event is written. Per-recipient results are tracked, so a retry only targets recipients that are still pending.
+`delay(n) = min(initial × factorⁿ⁻¹, max) × (1 ± jitter)`. With the defaults (1 min, ×2, cap 1 h, ±20 %) attempts land at roughly 1, 2, 4, 8, 16, 32, 60, 60 … minutes until `queue.ttl` (48 h) expires; then the message moves to the DLQ. Per-recipient results are tracked, so a retry only targets pending recipients.
 
 ### 10.4 Leases and crash recovery
 
-A worker claims a message with one `UPDATE … SET state='delivering', lease_owner=?, lease_until=now+5m WHERE id=? AND state IN ('queued','deferred')` and renews the lease while the SMTP transaction runs. On startup and every minute, expired leases revert to `deferred` with `next_attempt_at = now`. At startup the spool is reconciled with the index:
+A worker claims a message with a conditional `UPDATE` (state `queued`/`deferred` → `delivering`, lease owner, lease expiry in 5 minutes) and renews the lease while the transaction runs. At start and every 30 s, expired leases revert to `deferred`. At start the spool is reconciled with the index:
 
 | Found | Action |
 |---|---|
 | File in `tmp/` | Delete: the client never received `250`. |
-| Row without a file | Move to DLQ with reason `spool missing`, alert. |
-| File without a row | Move to `quarantine/orphans/` and log; never delivered automatically. |
+| Row without a file | DLQ with reason `spool file missing`, alert. |
+| File without a row | Move to `orphans/` and log. |
 
-Delivery is at-least-once: a crash after the upstream's `250` but before the commit can cause one duplicate. That is the accepted trade-off of every store-and-forward MTA.
+Delivery is at-least-once: a crash after the upstream's `250` but before the commit can cause one duplicate, the accepted trade-off of every store-and-forward MTA.
 
 ### 10.5 Routing and failover
 
-1. Resolve the route per recipient: client-pinned route → enabled matching routes by ascending `priority` (`recipient_domain`, then `sender_domain`, then `client`; `*.example.com` matches subdomains) → default route.
-2. Group recipients by route and send one transaction per group.
-3. Try the route's targets in `position` order, skipping upstreams whose health is `down`.
-4. Connection errors, timeouts, TLS failures and `4xx` replies fail over to the next target in the same attempt. `5xx` is permanent for that recipient unless the route sets `failover_on_permanent`.
-5. If every target fails transiently, the message is `deferred`.
+1. Per recipient: client-pinned route → enabled matching routes by ascending priority (`recipient_domain`, `sender_domain`, `client`; `*.example.com` matches subdomains) → default route. Alert e-mail with a bypass upstream skips routing.
+2. Group recipients by route; DKIM-sign once; one transaction per group.
+3. Try the route's targets in order, skipping upstreams that are `down`.
+4. Connection errors, timeouts, TLS failures and `4xx` fail over to the next target in the same attempt; `5xx` is permanent for that recipient unless the route sets `failover_on_permanent`.
+5. If every target fails transiently, the message is deferred.
 
-Upstream connections enforce TLS 1.2+, verify certificates against the system roots plus the upstream's optional private CA bundle, honour an optional SPKI pin, and never send `AUTH` over an unencrypted connection (also enforced by a schema `CHECK`).
+Upstream connections use TLS 1.2+, verify certificates against the system roots plus an optional private CA bundle, honour an optional SPKI pin, and never send `AUTH` without TLS (also a schema `CHECK`).
 
-**Upstream health:** passive (consecutive failures from real deliveries) plus an active probe every 60 s while degraded or down (connect, `EHLO`, `STARTTLS`, `NOOP`, `QUIT`; never `MAIL`). Three consecutive failures mark an upstream `down` and emit `upstream.down`; the first success emits `upstream.recovered`.
+**Upstream health:** passive (consecutive failures of real deliveries; three mark an upstream `down` and emit `upstream.down`) plus an active probe every minute while degraded or down (connect, `EHLO`, `STARTTLS`, `NOOP`, `QUIT`; never `MAIL`). The first success emits `upstream.recovered`.
 
 ---
 
 ## 11. DKIM
 
-- **Generation:** RSA-2048 or Ed25519 key pairs generated in-process; the private key is sealed into `secrets` immediately and never leaves the vault in clear. The public key is stored for DNS rendering.
-- **Selection at send time:** active keys whose `domain` equals the `From:` domain, or its closest parent. If both an RSA and an Ed25519 key are active, the message is dual-signed (RFC 8463 recommends this because some verifiers do not support Ed25519 yet).
-- **Signature parameters:** `c=relaxed/relaxed`, `a=rsa-sha256` or `a=ed25519-sha256`, signed headers `from:from:reply-to:subject:date:message-id:to:cc:mime-version:content-type:content-transfer-encoding` (the repeated `from` oversigns against header injection), `t=` timestamp, no `l=` body length tag.
-- **DNS record:** rendered in the UI as a copy-ready zone line, with RSA values split into 255-byte strings:
-  `rh2026a._domainkey.example.com. IN TXT ( "v=DKIM1; k=rsa; " "p=MIIBIjANBgkq…" )`
-  A **Verify DNS** action queries TXT records and sets `dns_verified_at` when they match.
-- **Rotation:** generate a new key as `staged` with a new selector → publish DNS → verify → activate (old key keeps signing until then) → retire the old key after 7 days. Each step is audited.
+- **Generation:** RSA-2048 or Ed25519 key pairs in-process; the private key is sealed immediately. Existing PKCS#8 keys can be imported.
+- **Selection at send time:** active keys whose domain equals the `From:` domain or its closest parent. With an RSA and an Ed25519 key active, the message is dual-signed (RFC 8463).
+- **Parameters:** `c=relaxed/relaxed`, `a=rsa-sha256` or `a=ed25519-sha256`, signed headers `from` (oversigned), `reply-to`, `subject`, `date`, `message-id`, `to`, `cc`, `mime-version`, `content-type`, `content-transfer-encoding`, `in-reply-to`, `references`; `t=` timestamp; no `l=`.
+- **DNS record:** rendered as a zone line with RSA values split into 255-byte strings; **Verify DNS** compares the published `p=` value.
+- **Rotation:** new key `staged` with a new selector → publish → verify → activate → retire the old key after receivers have seen the new signatures. Each step is audited.
 
 ---
 
 ## 12. Observability
 
-- **Logs:** `log/slog` JSON to stdout (captured by journald) and, optionally, to `/var/log/rhenium/rhenium.log` with built-in size rotation. Every SMTP-derived field is sanitized of control characters before logging. Session and message IDs appear on every related line for correlation.
-- **Delivery log:** one row per event (`accepted`, `rejected`, `delivered`, `deferred`, `failed`, `expired`, `sandboxed`, `quarantined`, `released`, `suppressed`, `purged`), searchable through a trigram FTS5 index over sender, recipient, subject, message ID and response. Pruned daily to `retention.delivery_log`.
-- **Metrics:** Prometheus text format at `/metrics` (bearer token with `metrics:read`). Catalogue in [api.md §9](api.md#9-prometheus-metrics).
-- **Health:** `/livez` reports that the process is responsive; `/healthz` reports readiness (database writable, spool writable, listeners bound, migrations current). `update.sh` uses `/healthz`.
-- **Dashboard:** throughput, queue depth, error rate and active circuit breakers, fed by `stats_minute` / `queue_samples` and live Server-Sent Events.
-- **Alerts:** events `circuit_breaker.opened`, `circuit_breaker.closed`, `upstream.down`, `upstream.recovered`, `queue.saturation`, `queue.recovered`, `message.dead_lettered` (coalesced), `tls.certificate_expiring` (21 and 7 days), `security.admin_lockout`, `update.available`. Payload formats in [api.md §8](api.md#8-alert-webhooks).
+- **Logs:** `log/slog` JSON (or text) on stdout, captured by journald, and optionally `/var/log/rhenium/rhenium.log` with size rotation. SMTP-derived values are sanitized of control characters. Session and message IDs correlate related lines.
+- **Delivery log:** one row per event (`accepted`, `rejected`, `delivered`, `deferred`, `failed`, `expired`, `sandboxed`, `quarantined`, `released`, `suppressed`, `purged`), searchable through a trigram FTS5 index over sender, recipient, subject, message ID and response.
+- **Metrics:** Prometheus text format at `/metrics` (bearer token with `metrics:read`); catalogue in [API.md](API.md#prometheus-metrics).
+- **Health:** `/livez` (process responsive), `/healthz` (ready: database and spool writable, listeners bound).
+- **Dashboard:** throughput, problems, queue depth and breakers from `stats_minute`, `stats_hour`, `queue_samples` and a live event stream.
+- **Alerts:** `circuit_breaker.opened|closed|half_open`, `upstream.down|recovered`, `queue.saturation|recovered`, `message.dead_lettered`, `tls.certificate_expiring`, `security.admin_lockout`, `update.available`; formats in [API.md](API.md#alert-webhooks).
 
 ---
 
 ## 13. Update awareness
 
-`updatecheck` calls `GET https://api.github.com/repos/<owner>/rhenium/releases/latest` at `update_check.interval` (default 24 h, minimum 1 h), with a conditional `If-None-Match` ETag request, a 10 s timeout and the standard `HTTPS_PROXY` environment honoured. Draft and pre-release tags are ignored unless `update_check.include_prereleases` is set. The result is stored in `update_status`; the UI shows a quiet indicator in the top bar and a release-notes link under **System & Updates**. Release notes are displayed as plain text, never rendered as HTML. Nothing else is transmitted; no telemetry exists. With `enabled: false` no outbound request is ever made.
+`updatecheck` calls `GET https://api.github.com/repos/<repository>/releases/latest` (or the release list when pre-releases are included) at `update_check.interval` (default 24 h) with `If-None-Match`, a 20 s timeout and the standard proxy variables. The result is stored and shown as a quiet indicator in the top bar and under **System & Updates**; a new version emits one `update.available` event. Nothing else is transmitted; there is no telemetry. With `enabled: false` no request is made. Updates themselves are applied on the host with `update.sh`, never by the service.
 
 ---
 
 ## 14. Frontend architecture
 
-### 14.1 Recommendation: no-build ES modules with Preact + htm
-
-| Option | Build toolchain | CSP compatibility | Fit |
-|---|---|---|---|
-| **Preact + htm, native ES modules (recommended)** | None. `go build` alone produces the full product. | Clean: no `eval`, no inline script or style; works with Trusted Types. | Component model and efficient DOM updates for live tables and charts; ~5 KB of vendored, pinned code. |
-| Server-rendered templates + htmx | None | Needs care (`hx-on` handlers, eval-based features must be disabled). | Two rendering paths (HTML fragments and the JSON API) to keep consistent. |
-| React or Vue SPA with Vite | Node.js + npm in CI | Fine once built. | Adds a second toolchain and a large npm supply chain to a security product. |
-| Vanilla Web Components | None | Clean | No reconciliation; long-term maintenance cost for data-heavy views. |
-
-**Why:** the REST API is the single interface (the UI dogfoods exactly what automation uses), contributors need only Go and a browser, and the vendored JavaScript is small enough to review line by line. `web/vendor/VENDOR.md` records each file's upstream version, URL and SHA-256; CI recomputes the hashes.
-
-### 14.2 Structure and conventions
-
-- `index.html` loads one module (`/assets/<build-id>/js/main.js`). At startup the server hashes the embedded file system into a `build-id` and serves assets under that prefix with `Cache-Control: public, max-age=31536000, immutable`. `index.html` itself is `no-store`. Upgrades therefore never serve stale assets, without a bundler.
-- Views are lazy-loaded with dynamic `import()` per navigation section.
-- All DOM writes go through Preact; the only `innerHTML` sink is wrapped by a single Trusted Types policy that refuses anything not produced by the escaping template helper.
-- State: a small store per view plus a session store; polling is replaced by an SSE stream (`/api/v1/stream`) for dashboard ticks, breaker transitions and update notices, with exponential-backoff reconnect.
-- Charts are first-party SVG (time series, stacked area for queue states, sparklines), about 400 lines, honouring `prefers-reduced-motion` and exposing an accessible data table alternative.
-- Theme: `data-theme="dark|light"` on `<html>`, stored per user in `localStorage` (wrapped in `try/catch`) and mirrored to the user's server-side preference so it follows them across browsers.
-
-### 14.3 Navigation
-
-`Dashboard` · `Delivery Logs` · `Mail Queue` · `Relay Clients` · `Upstream & Routing` · `Protection Rules` · `Security & Audit` · `System & Updates`. Page anatomy and visual language are defined in [design-system.md](design-system.md).
+- **Vanilla ES modules, no third-party JavaScript, no build step.** `index.html` loads `/js/main.js`; each navigation section is a module under `web/js/pages/`. `core.js` contains DOM construction (text nodes only, no HTML sinks), the API client, overlays, forms, tables and first-party SVG charts.
+- **The API is the only interface.** The UI uses exactly the endpoints automation uses; session cookies plus a CSRF header; `problem+json` errors are mapped onto form fields.
+- **Strict CSP:** `default-src 'none'; script-src 'self'; style-src 'self'` without exceptions; the theme is applied before first paint by an external script.
+- **Live updates:** one `EventSource` on `/api/v1/stream` feeds the vitals strip (throughput, queue depth, error rate, circuit breakers), breaker and upstream notices, update notices and session expiry warnings.
+- **Theme:** dark by default, light optional, stored per user on the server and mirrored in `localStorage`.
+- **Navigation:** `Dashboard` · `Delivery Logs` · `Mail Queue` · `Relay Clients` · `Upstream & Routing` · `Protection Rules` · `Security & Audit` · `System & Updates`. Visual language in [design-system.md](design-system.md).
 
 ---
 
@@ -652,25 +494,27 @@ Upstream connections enforce TLS 1.2+, verify certificates against the system ro
 
 | Path | Owner : group | Mode | Contents |
 |---|---|---|---|
-| `/usr/local/bin/rhenium` | `root:root` | `0755` | Binary |
+| `/usr/local/bin/rhenium` | `root:root` | link | → `/usr/local/lib/rhenium/current/rhenium` |
+| `/usr/local/lib/rhenium/releases/<version>/rhenium` | `root:root` | `0755` | Installed releases (current, previous and one more) |
+| `/usr/local/lib/rhenium/{update,uninstall}.sh` | `root:root` | `0755` | Maintenance scripts |
 | `/etc/rhenium/` | `root:rhenium` | `0750` | Configuration directory |
 | `/etc/rhenium/rhenium.yaml` | `root:rhenium` | `0640` | Bootstrap configuration |
-| `/etc/rhenium/master.key` | `rhenium:rhenium` | `0600` | 256-bit master key (base64 with version prefix) |
-| `/var/lib/rhenium/` | `rhenium:rhenium` | `0750` | State |
-| `/var/lib/rhenium/rhenium.db` (+ `-wal`, `-shm`) | `rhenium:rhenium` | `0600` | SQLite database |
-| `/var/lib/rhenium/queue/` | `rhenium:rhenium` | `0700` | Spool |
-| `/var/lib/rhenium/backups/` | `root:root` | `0700` | Pre-update backups written by `update.sh` |
+| `/etc/rhenium/master.key` | `rhenium:rhenium` | `0600` | 256-bit master key |
+| `/var/lib/rhenium/` | `rhenium:rhenium` | `0750` | Database (`rhenium.db`, WAL) and spool (`queue/`, `0700`) |
 | `/var/log/rhenium/` | `rhenium:rhenium` | `0750` | Optional JSON log file |
-| `/etc/systemd/system/rhenium.service` | `root:root` | `0644` | Hardened unit (Phase 4) |
+| `/var/backups/rhenium/` | `rhenium:rhenium` | `0700` | Pre-update database backups written by `update.sh` |
+| `/etc/systemd/system/rhenium.service` | `root:root` | `0644` | Hardened unit; local changes in `rhenium.service.d/` |
 
 ---
 
-## 16. Decisions for review
+## 16. Design decisions
 
-1. **Plaintext needs two keys:** a per-client flag in the UI *and* `smtp.allow_plaintext_exceptions: true` in the root-owned config file. Recommended; stricter than the brief.
-2. **Duplicate storms default to `suppress`** (accept with `250`, drop, count) rather than defer, because deferring makes malfunctioning appliances retry and amplifies the storm.
-3. **Circuit breaker defaults to `quarantine`** so nothing is lost while the client is isolated.
-4. **Three admin roles** (`admin`, `operator`, `auditor`) instead of a single administrator account type. Permissions matrix in [api.md §2.3](api.md#23-roles).
-5. **Spool encryption at rest is not in v1.** Message files are `0600` under `ProtectSystem=strict`; chunked AEAD spool encryption is a candidate for v1.1.
-6. **Frontend:** Preact + htm with no build step, plus self-hosted Fira Sans / Fira Mono fonts (OFL 1.1) embedded in the binary.
-7. **Message subjects are logged by default** (`privacy.log_subjects: true`) for operational usefulness; deployments with stricter privacy requirements can turn this off.
+1. **Plaintext needs two keys:** a per-client policy in the UI *and* `smtp.allow_plaintext_exceptions: true` in the root-owned configuration file; credentials never travel without TLS.
+2. **Sender authorization is default-deny.** A client sends only as its allowed senders or rewrite targets.
+3. **Duplicate storms default to `suppress`** (accept with `250`, drop, count) rather than defer, because deferring makes malfunctioning appliances retry and amplifies the storm.
+4. **The circuit breaker defaults to `quarantine`** so nothing is lost while a client is isolated.
+5. **Three administrator roles** (`admin`, `operator`, `auditor`); API tokens carry scopes and can never administer users, tokens or TLS.
+6. **MFA is required by default** for administrators (TOTP with recovery codes); the requirement can be relaxed only by an administrator who has MFA enabled.
+7. **Spool encryption at rest is not included.** Message files are `0600` under `ProtectSystem=strict`; delivered messages lose their body immediately.
+8. **Message subjects are logged by default** for operational usefulness; deployments with stricter privacy requirements turn this off under System & Updates.
+9. **No upstream connection pooling.** One connection per transaction keeps failure handling simple and predictable at the volumes of internal infrastructure mail; per-upstream concurrency limits protect the provider.

@@ -45,7 +45,8 @@ jobs:
           echo "DATE=$(git log -1 --format=%cI | sed 's/+00:00$/Z/')" >> "$GITHUB_ENV"
       - uses: actions/setup-go@v6
         with:
-          go-version-file: go.mod
+          go-version: stable
+          check-latest: true
           cache: false
       - name: Check the signing key
         env:

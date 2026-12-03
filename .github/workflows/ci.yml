@@ -30,7 +30,8 @@ jobs:
           git log -1 --format='%h %s'
       - uses: actions/setup-go@v6
         with:
-          go-version-file: go.mod
+          go-version: stable
+          check-latest: true
           cache: false
       - name: Tools
         run: |
@@ -46,6 +47,8 @@ jobs:
         run: go mod verify
       - name: go vet
         run: go vet ./...
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - name: Tests
         run: go test -count=1 ./...
       - name: Tests with the race detector
@@ -84,7 +87,8 @@ jobs:
           git config --unset-all http.https://github.com/.extraheader
       - uses: actions/setup-go@v6
         with:
-          go-version-file: go.mod
+          go-version: stable
+          check-latest: true
           cache: false
       - name: Requirement check
         run: sudo bash scripts/install.sh --check-only

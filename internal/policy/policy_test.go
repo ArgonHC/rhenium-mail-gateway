@@ -67,7 +67,7 @@ func TestLimitsAndPatterns(t *testing.T) {
 	if !fw.SenderAllowed(mailfmt.Address{Local: "fw-alerts", Domain: "example.com"}) || fw.SenderAllowed(mailfmt.Address{Local: "x", Domain: "example.com"}) {
 		t.Fatal("rewrite target must be the only allowed sender")
 	}
-	if !fw.RecipientAllowed(mailfmt.Address{Local: "a", Domain: "ops.example.com"}) || fw.RecipientAllowed(mailfmt.Address{Local: "a", Domain: "gmail.example"}) {
+	if !fw.RecipientAllowed(mailfmt.Address{Local: "a", Domain: "ops.example.com"}) || fw.RecipientAllowed(mailfmt.Address{Local: "a", Domain: "public.example"}) {
 		t.Fatal("recipient restriction")
 	}
 }

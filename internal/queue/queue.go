@@ -267,6 +267,7 @@ func ptr[T any](v T) *T { return &v }
 
 // complete records an outcome and moves the message to its next state.
 func (q *Queue) complete(ctx context.Context, m *store.Message, rcpts []store.Recipient, out Outcome) error {
+	var dropPath string
 	now := q.now()
 	nowMS := now.UnixMilli()
 	s := q.settings()
@@ -352,6 +353,10 @@ func (q *Queue) complete(ctx context.Context, m *store.Message, rcpts []store.Re
 		switch {
 		case pending == 0 && delivered > 0:
 			m.State, m.NextAttemptAt, m.FinalizedAt = "delivered", nil, ptr(nowMS)
+			// The body is not needed any more; the index forgets it in the
+			// same transaction and the file is removed after the commit (a
+			// crash in between leaves an orphan that start-up moves aside).
+			dropPath, m.SpoolPath = m.SpoolPath, ""
 		case pending == 0:
 			m.State, m.NextAttemptAt, m.FinalizedAt = "failed", nil, ptr(nowMS)
 		case nowMS >= m.ExpiresAt:
@@ -371,12 +376,15 @@ func (q *Queue) complete(ctx context.Context, m *store.Message, rcpts []store.Re
 			m.State, m.NextAttemptAt = "deferred", ptr(next)
 		}
 		if err := q.db.UpdateMessage(ctx, tx, m, "state", "rcpt_pending", "next_attempt_at", "lease_owner", "lease_until", "route_id",
-			"last_smtp_code", "last_enhanced_code", "last_error", "last_upstream_id", "finalized_at"); err != nil {
+			"last_smtp_code", "last_enhanced_code", "last_error", "last_upstream_id", "finalized_at", "spool_path"); err != nil {
 			return err
 		}
 		return q.db.InsertLog(ctx, tx, logs...)
 	})
 	if err != nil {
+		if dropPath != "" {
+			m.SpoolPath = dropPath // rolled back: the body is still referenced
+		}
 		return err
 	}
 	for _, res := range out.Results {
@@ -392,20 +400,13 @@ func (q *Queue) complete(ctx context.Context, m *store.Message, rcpts []store.Re
 	}
 	switch m.State {
 	case "delivered":
-		q.dropBody(ctx, m)
+		if err := q.spool.Remove(dropPath); err != nil {
+			q.log.Warn("remove spool file", "message_id", m.ID, "error", err)
+		}
 	case "dlq":
 		q.deadLettered(m, "queue lifetime exceeded")
 	}
 	return nil
-}
-
-func (q *Queue) dropBody(ctx context.Context, m *store.Message) {
-	if err := q.spool.Remove(m.SpoolPath); err != nil {
-		q.log.Warn("remove spool file", "message_id", m.ID, "error", err)
-		return
-	}
-	m.SpoolPath = ""
-	q.db.UpdateMessage(ctx, q.db.W, m, "spool_path")
 }
 
 func (q *Queue) toDLQ(ctx context.Context, m *store.Message, reason string) {

@@ -1,6 +1,6 @@
 # Rhenium Mail Gateway: Visual Identity and Design System
 
-**Status:** Phase 1 design, proposed for review
+**Status:** as built in v0.1.0
 **Assets:** `web/assets/logo-mark.svg` · `web/assets/logo-dark.svg` · `web/assets/logo-light.svg` · `docs/assets/banner-github.svg`
 **Previews:** [`docs/assets/design-preview-dark.png`](assets/design-preview-dark.png) · [`docs/assets/design-preview-light.png`](assets/design-preview-light.png)
 
@@ -130,16 +130,16 @@ Computed with the WCAG relative-luminance formula. All body-text pairs meet AA (
 | Labels, navigation, buttons | Fira Sans | 13–14 / 20 | 500 | Sentence case. |
 | Metadata, hints, axis labels | Fira Sans | 12–13 / 16–18 | 400 | `text-3`. |
 | Key figures (vitals strip) | Fira Sans | 24 / 32 | 600 | Unit set at 13 px in `text-3`. |
-| Telemetry | Fira Mono | 12.5 / 20 | 400 | SMTP codes, IPs, CIDRs, message IDs, hostnames, timestamps, addresses. |
+| Telemetry | System monospace stack | 12.5 / 20 | 400 | SMTP codes, IPs, CIDRs, message IDs, hostnames, addresses. |
 
-**Why Fira.** Fira Sans was designed for legibility on small screens, has open apertures that hold up at 13–14 px in long tables, true tabular figures, and a slightly technical humanist voice that suits infrastructure without looking generic. Fira Mono shares its skeleton, so telemetry sits comfortably inside running text. Clear `0/O` and `1/l/I` forms are a selection criterion because operators copy message IDs and addresses; Phase 3 checks this against real message IDs before the font files are vendored. Both are SIL Open Font License 1.1.
+**Why Fira.** Fira Sans was designed for legibility on small screens, has open apertures that hold up at 13–14 px in long tables, true tabular figures, and a slightly technical humanist voice that suits infrastructure without looking generic. Fira Sans is licensed under the SIL Open Font License 1.1 (`web/fonts/OFL.txt`). Telemetry uses the platform's monospace face (`ui-monospace`, Cascadia Mono, DejaVu Sans Mono, Liberation Mono), all of which have clear `0/O` and `1/l/I` forms; this keeps the embedded font payload small.
 
 **Rules**
 
 - `font-variant-numeric: tabular-nums` everywhere numbers appear; numeric columns right-aligned.
 - Sentence case for every label, header, button and menu item. No all-caps labels, no tracked-out eyebrows.
 - Telemetry values are always mono; prose about them never is.
-- Fonts are embedded (`web/fonts/*.woff2`, Latin subset, about 150 KB total) and served from the binary; the fallback stack is `"Segoe UI", system-ui, sans-serif` and `ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", monospace`.
+- Fira Sans (Regular, Medium, SemiBold) is embedded (`web/fonts/*.woff`) and served from the binary; the fallback stack is `"Segoe UI", system-ui, sans-serif`. The monospace stack is `ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", "Liberation Mono", monospace`.
 
 ---
 
@@ -178,7 +178,7 @@ Computed with the WCAG relative-luminance formula. All body-text pairs meet AA (
 
 | Component | Specification |
 |---|---|
-| Data table | 36 px rows (30 px compact, user preference); sticky `surface-2` header in `text-2` weight 500; hairline row dividers, no zebra striping; numeric columns right-aligned; mono for telemetry; status column uses pills; row hover `surface-3`. Column visibility and density persist per user. |
+| Data table | 36 px rows; sticky `surface-2` header in `text-2` weight 500; hairline row dividers, no zebra striping; numeric columns right-aligned; mono for telemetry; status column uses pills; row hover `surface-3`. |
 | Status pill | Glyph + label, 12.5 px / 500, tinted background (§3.3). |
 | SMTP reply chip | Mono; colored by class: 2xx success, 4xx warning, 5xx danger; full reply text in a tooltip and in the inspector. |
 | Buttons | Primary: Arc fill, `on-arc` text. Secondary: transparent with `border-control`. Destructive: danger text and border; confirmation dialog repeats the exact action ("Purge 37 messages"). Labels say what happens: "Retry now", "Release from quarantine", "Rotate credentials". No trailing arrows. |
@@ -221,8 +221,9 @@ WCAG 2.2 AA as the floor: contrast verified in §3.4; visible focus (2 px Arc ri
 
 ---
 
-## 11. Implementation notes for Phase 3
+## 11. Implementation notes
 
-- Tokens live in `web/css/tokens.css` as custom properties under `:root[data-theme="dark"]` (default) and `:root[data-theme="light"]`; status tints use `color-mix()`.
-- The theme preference is applied before first paint by the module script reading the stored preference, avoiding a flash of the wrong theme without any inline script (CSP).
-- The preview images in `docs/assets/` were rendered from a static mock-up that uses these exact tokens; the mock-up used DejaVu Sans Mono in place of Fira Mono, which is not available in the design environment.
+- Tokens live in `web/app.css` as custom properties under `:root[data-theme="dark"]` (default) and `:root[data-theme="light"]`; status tints use `color-mix()`.
+- The theme preference is applied before first paint by `web/theme.js`, an external classic script that reads the stored preference, avoiding a flash of the wrong theme without any inline script (CSP). After sign-in the user's server-side preference wins.
+- The UI is plain ES modules without third-party code: `web/js/core.js` (DOM helpers, API client, overlays, forms, tables, SVG charts), `web/js/main.js` (sign-in flows, shell, vitals strip, live stream, router) and one module per section in `web/js/pages/`.
+- The screenshots in `docs/assets/` are taken from a running instance in headless Chrome.
