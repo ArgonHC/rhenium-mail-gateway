@@ -316,7 +316,7 @@ func (a *App) Run(ctx context.Context, web func(ctx context.Context, tlsCfg *tls
 	a.smtp = &smtpd.Server{Hostname: a.Cfg.Instance.Hostname, TLSConfig: a.TLS.TLSConfig(tlsmgr.SMTP), Backend: a.Ingress,
 		MaxMessageBytes: a.Cfg.SMTP.MaxMessageBytes, MaxRecipients: max(set.Protection.MaxRecipients, 1000),
 		MaxConnections: a.Cfg.SMTP.MaxConnections, MaxPerIP: a.Cfg.SMTP.MaxConnectionsPerIP, Logger: a.Log,
-		Permitted: func(ip netip.Addr) bool { return a.Permitted.Contains(ip) },
+		Permitted:    func(ip netip.Addr) bool { return a.Permitted.Contains(ip) },
 		OnConnection: func(listener, result string) { a.Metrics.Connections.Inc(listener, result) }}
 
 	ctx, cancel := context.WithCancel(ctx)

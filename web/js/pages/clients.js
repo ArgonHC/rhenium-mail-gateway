@@ -45,7 +45,7 @@ export async function clientsPage(root, ctx) {
         ["Password", c.auth_mode !== "network" ? (c.password_configured ? `Configured${c.credentials_rotated_at ? ", rotated " + fmtTime(c.credentials_rotated_at) : ""}` : "Not set") : undefined],
         ["Networks", c.networks.length ? h("div", null, c.networks.map((n) => h("div", null, mono(n.cidr), n.note ? h("span", { class: "muted", text: " " + n.note }) : null))) : "–"],
         ["TLS", c.tls_policy === "plaintext_allowed" ? pill("deferred", "Plaintext allowed") : "Required"], ["Delivery mode", c.delivery_mode === "sandbox" ? pill("sandboxed", "Sandbox") : "Relay"],
-        ["Allowed senders", c.allowed_senders.length ? h("div", null, c.allowed_senders.map((p) => h("div", null, mono(p.pattern), h("span", { class: "muted", text: " " + p.kind })))) : "Any sender"],
+        ["Allowed senders", c.allowed_senders.length ? h("div", null, c.allowed_senders.map((p) => h("div", null, mono(p.pattern), h("span", { class: "muted", text: " " + p.kind })))) : h("span", { class: "muted", text: "Rewrite targets only" })],
         ["Allowed recipients", c.allowed_recipients.length ? h("div", null, c.allowed_recipients.map((p) => h("div", null, mono(p.pattern), h("span", { class: "muted", text: " " + p.kind })))) : "Any recipient"],
         ["Envelope rewrite", c.rewrite.envelope_mode === "off" ? "Off" : h("span", null, sentence(c.rewrite.envelope_mode), " → ", mono(c.rewrite.envelope_from))],
         ["Header From rewrite", c.rewrite.header_mode === "off" ? "Off" : h("span", null, sentence(c.rewrite.header_mode), " → ", mono(c.rewrite.header_from), c.rewrite.display_name ? ` "${c.rewrite.display_name}"` : "")],
@@ -151,7 +151,7 @@ export async function clientsPage(root, ctx) {
     };
     const nets = listEditor({ key: "networks", label: "Source networks", placeholder: "10.20.0.0/24" }, c.networks, [], "CIDR notation; IPv4 and IPv6. The most specific network decides which client a session belongs to.");
     const senders = listEditor({ key: "allowed_senders", label: "Allowed senders", placeholder: "storage-alerts@example.com" }, c.allowed_senders,
-      [["address", "Address"], ["domain", "Domain"], ["subdomains", "Subdomains"]], "Empty allows any sender. Rewrite targets are always allowed.");
+      [["address", "Address"], ["domain", "Domain"], ["subdomains", "Subdomains"]], "Required unless sender rewriting is configured: the client may only send as these senders. Rewrite targets are always allowed.");
     const rcpts = listEditor({ key: "allowed_recipients", label: "Allowed recipients", placeholder: "example.com" }, c.allowed_recipients,
       [["domain", "Domain"], ["address", "Address"], ["subdomains", "Subdomains"]], "Empty allows any recipient.");
     const err = h("div", { class: "banner error", hidden: true });

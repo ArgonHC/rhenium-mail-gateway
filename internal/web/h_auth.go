@@ -120,15 +120,15 @@ func (s *Server) session(c *Ctx) error {
 		"user": map[string]any{"id": u.ID, "username": u.Username, "display_name": u.DisplayName, "role": u.Role, "theme": u.Theme,
 			"mfa_enabled": u.TOTPEnabledAt != nil, "recovery_codes_left": left, "must_change_password": u.MustChangePassword,
 			"last_login_at": TSp(u.LastLoginAt), "last_login_ip": u.LastLoginIP},
-		"csrf_token":          c.P.CSRF,
-		"idle_expires_at":     TS(sess.IdleExpiresAt),
-		"absolute_expires_at": TS(sess.AbsoluteExpiresAt),
-		"idle_timeout":        set.Idle.String(),
-		"step_up_until":       TSp(sess.StepUpUntil),
+		"csrf_token":              c.P.CSRF,
+		"idle_expires_at":         TS(sess.IdleExpiresAt),
+		"absolute_expires_at":     TS(sess.AbsoluteExpiresAt),
+		"idle_timeout":            set.Idle.String(),
+		"step_up_until":           TSp(sess.StepUpUntil),
 		"mfa_enrollment_required": c.P.MustEnroll,
-		"require_mfa":         set.RequireMFA,
-		"permissions":         permissions(c.P),
-		"instance":            s.instanceJSON(),
+		"require_mfa":             set.RequireMFA,
+		"permissions":             permissions(c.P),
+		"instance":                s.instanceJSON(),
 	})
 }
 

@@ -178,6 +178,7 @@ func (s *Server) toClient(ctx context.Context, in clientIn, c *store.RelayClient
 	}
 	c.Senders = pats("allowed_senders", in.AllowedSenders)
 	c.Recipients = pats("allowed_recipients", in.AllowedRecipients)
+	senderRequired := len(in.AllowedSenders) == 0
 	rw := in.Rewrite
 	if rw.EnvelopeMode == "" {
 		rw.EnvelopeMode = "off"
@@ -216,6 +217,11 @@ func (s *Server) toClient(ctx context.Context, in clientIn, c *store.RelayClient
 		c.RewriteDisplayName = &d
 	}
 	c.PreserveReplyTo = rw.PreserveReplyTo == nil || *rw.PreserveReplyTo
+	// Sender authorization is default-deny: without an allowed sender or a
+	// rewrite target every message would be rejected.
+	if senderRequired && c.RewriteEnvelopeFrom == nil && c.RewriteHeaderFrom == nil {
+		v.Add("allowed_senders", "required", "Add at least one allowed sender, or configure sender rewriting. Without either, the client cannot send.")
+	}
 	lim := in.Limits
 	nonNeg := func(field string, p *int64, positive bool) *int64 {
 		if p == nil {

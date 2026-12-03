@@ -76,15 +76,15 @@ func (s *Server) systemInfo(c *Ctx) error {
 	return c.JSON(200, map[string]any{
 		"version": buildinfo.Version, "commit": buildinfo.Commit, "build_date": buildinfo.Date, "go_version": runtime.Version(),
 		"os_arch": runtime.GOOS + "/" + runtime.GOARCH, "started_at": TS(a.Started.UnixMilli()), "uptime_seconds": int64(time.Since(a.Started).Seconds()),
-		"instance":       map[string]any{"name": cfg.Instance.Name, "hostname": cfg.Instance.Hostname, "environment": cfg.Instance.Environment, "id": a.Instance.InstanceID},
-		"database":       map[string]any{"path": a.DB.Path(), "size_bytes": a.DB.Size(), "schema_version": a.DB.SchemaVersion(c.R.Context())},
-		"spool":          map[string]any{"path": a.Spool.Dir(), "size_bytes": used, "free_ratio": free},
-		"config_path":    cfg.Path(),
-		"master_key_id":  a.Vault.KeyID(),
-		"listeners":      listeners,
+		"instance":           map[string]any{"name": cfg.Instance.Name, "hostname": cfg.Instance.Hostname, "environment": cfg.Instance.Environment, "id": a.Instance.InstanceID},
+		"database":           map[string]any{"path": a.DB.Path(), "size_bytes": a.DB.Size(), "schema_version": a.DB.SchemaVersion(c.R.Context())},
+		"spool":              map[string]any{"path": a.Spool.Dir(), "size_bytes": used, "free_ratio": free},
+		"config_path":        cfg.Path(),
+		"master_key_id":      a.Vault.KeyID(),
+		"listeners":          listeners,
 		"permitted_networks": cfg.SMTP.PermittedNetworks,
-		"base_url":       cfg.BaseURL(),
-		"warnings":       s.Warnings(),
+		"base_url":           cfg.BaseURL(),
+		"warnings":           s.Warnings(),
 	})
 }
 
@@ -298,10 +298,16 @@ func (s *Server) testEmail(c *Ctx) error {
 	if err != nil {
 		return err
 	}
-	return s.awaitDelivery(c, mid, steps, done)
+	st, outcome, err := s.awaitDelivery(c, mid)
+	if err != nil {
+		return err
+	}
+	steps = append(steps, st)
+	return done(outcome, mid)
 }
 
-func (s *Server) awaitDelivery(c *Ctx, id string, steps []step, done func(string, string) error) error {
+// awaitDelivery waits up to 60 seconds for the first delivery result.
+func (s *Server) awaitDelivery(c *Ctx, id string) (step, string, error) {
 	ctx, cancel := context.WithTimeout(c.R.Context(), 60*time.Second)
 	defer cancel()
 	t := time.NewTicker(250 * time.Millisecond)
@@ -309,7 +315,7 @@ func (s *Server) awaitDelivery(c *Ctx, id string, steps []step, done func(string
 	for {
 		m, err := s.App.DB.Message(ctx, id)
 		if err != nil {
-			return err
+			return step{}, "", err
 		}
 		if m.Attempts > 0 && m.State != "delivering" && m.State != "queued" {
 			atts, _ := s.App.DB.Attempts(ctx, id)
@@ -325,14 +331,11 @@ func (s *Server) awaitDelivery(c *Ctx, id string, steps []step, done func(string
 			} else if m.LastError != nil {
 				st.Detail = *m.LastError
 			}
-			steps = append(steps, st)
-			outcome := m.State
-			return done(outcome, id)
+			return st, m.State, nil
 		}
 		select {
 		case <-ctx.Done():
-			steps = append(steps, step{Step: "deliver", Result: "pending", Detail: "No result within 60 seconds; follow the message in the Mail Queue."})
-			return done("pending", id)
+			return step{Step: "deliver", Result: "pending", Detail: "No result within 60 seconds; follow the message in the Mail Queue."}, "pending", nil
 		case <-t.C:
 		}
 	}

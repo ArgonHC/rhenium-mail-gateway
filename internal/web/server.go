@@ -448,7 +448,9 @@ func rateLimited(w http.ResponseWriter, d time.Duration) *Problem {
 type Validation struct{ Errors []FieldError }
 
 // Add records an error.
-func (v *Validation) Add(field, code, msg string) { v.Errors = append(v.Errors, FieldError{field, code, msg}) }
+func (v *Validation) Add(field, code, msg string) {
+	v.Errors = append(v.Errors, FieldError{field, code, msg})
+}
 
 // Err returns a 422 problem or nil.
 func (v *Validation) Err() error {
