@@ -43,7 +43,7 @@ jobs:
           git config --unset-all http.https://github.com/.extraheader
           echo "COMMIT=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_ENV"
           echo "DATE=$(git log -1 --format=%cI | sed 's/+00:00$/Z/')" >> "$GITHUB_ENV"
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: false

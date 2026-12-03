@@ -115,7 +115,7 @@ func (h *Health) Failure(u store.Upstream, err error) {
 	cp := *r
 	h.mu.Unlock()
 	h.db.PutHealth(context.Background(), cp)
-	if r.State == "down" && prev != "down" {
+	if cp.State == "down" && prev != "down" {
 		h.log.Error("upstream down", "upstream", u.Name, "error", msg)
 		h.bus.Publish(events.New(events.UpstreamDown, events.Critical, fmt.Sprintf("upstream:%d", u.ID),
 			fmt.Sprintf("Upstream %s is unreachable: %s", u.Name, msg),
