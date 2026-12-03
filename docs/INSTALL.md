@@ -320,7 +320,7 @@ certificate expires (configurable) and daily below seven days.
 
 Owned by `root:rhenium` with mode `0640`; the service can read but not change
 it. Changes need `sudo systemctl restart rhenium`. Check a file before
-restarting with `rhenium config validate`; unknown keys are errors (with a
+restarting with `sudo rhenium config validate`; unknown keys are errors (with a
 suggestion for typing mistakes).
 
 | Key | Default | Meaning |
@@ -658,7 +658,9 @@ it are coalesced into one notification that states how many were suppressed.
 - `GET /healthz` returns `200` when the database and the spool are writable
   and the listeners are bound, otherwise `503` with the failing check; `GET
   /livez` returns `200` while the process responds. Both need no
-  authentication. `rhenium healthcheck` queries the local instance.
+  authentication. `sudo rhenium healthcheck` queries the local instance; it
+  reads the listen address from the configuration, so monitoring agents that
+  run as their own user pass it with `--url https://127.0.0.1:8443/healthz`.
 
 ### Logs
 
@@ -913,8 +915,8 @@ them apart; use credentials.
 
 ```bash
 rhenium version
-rhenium config validate
-rhenium healthcheck
+sudo rhenium config validate
+sudo rhenium healthcheck
 sudo rhenium audit verify
 journalctl -u rhenium -n 200 --no-pager
 openssl s_client -starttls smtp -connect relay-01.corp.example.com:587 -crlf     # EHLO, then QUIT
@@ -966,8 +968,9 @@ rhenium key rotate --new FILE
 ```
 
 The configuration file defaults to `/etc/rhenium/rhenium.yaml`
-(`RHENIUM_CONFIG` overrides it). Commands that open the database switch to the
-`rhenium` user when started as root.
+(`RHENIUM_CONFIG` overrides it). It is readable only by root and the
+`rhenium` group, so run the commands that read it with `sudo`; commands that
+open the database switch to the `rhenium` user when started as root.
 
 ---
 

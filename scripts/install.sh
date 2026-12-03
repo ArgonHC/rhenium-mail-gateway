@@ -559,12 +559,12 @@ cat <<EOF
 
 Rhenium Mail Gateway $NEW_VERSION is installed on $OS_NAME.
   Web UI:        $WEB_URL
-  SMTP ports:    ${PORTS[*]}
+  Ports:         ${PORTS[*]/%//tcp}
   Configuration: $CONFIG
   Master key:    $MASTER_KEY   (back it up offline; it decrypts stored secrets and backups)
   Data:          $DATA   Backups: $BACKUPS
   Logs:          journalctl -u rhenium -f
-  Health:        rhenium healthcheck
+  Health:        sudo rhenium healthcheck
   Updates:       sudo $PREFIX/update.sh   (System & Updates shows when a release is available)
 EOF
 if [[ -n "$TOKEN_OUT" ]]; then

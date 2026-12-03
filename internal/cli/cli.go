@@ -344,6 +344,9 @@ func healthcheck(cfgPath string, args []string) error {
 	}
 	if *u == "" {
 		cfg, err := loadConfig(cfgPath)
+		if errors.Is(err, os.ErrPermission) {
+			return fmt.Errorf("%w (run with sudo, or pass --url https://127.0.0.1:8443/healthz)", err)
+		}
 		if err != nil {
 			return err
 		}
